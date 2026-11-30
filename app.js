@@ -972,6 +972,7 @@ function getEkey() { try { return localStorage.getItem('edit_key') || ''; } catc
 function setUnlocked(on) {
   $('btnKy').hidden = !on; $('tabLap').hidden = !on; $('meDh').hidden = !on;   // mở khoá = hiện thêm ✍️ Ký, 🅿️ Về bến, 📅 Lập bảng tài; khoá lại ở khung tài khoản
   $('btSub').hidden = !on || (TAB !== 'bt' && TAB !== 'lap');
+  document.querySelectorAll('a.bt55').forEach(function (a) { a.style.display = on ? 'inline-flex' : 'none'; });   // 📋 Bảng tài 55 chỉ hiện khi mở khoá
   if (on) { if (TAB === 'ca' && C2) vebenCall({}, true); return; }
   if (TAB === 'lap') setTab('bt');
   delete TAB_VIEW.lap; VB = null; KY = null;
@@ -1751,7 +1752,8 @@ function btGrid(bl) {
 }
 
 function renderBt() {
-  const top = '<div class="gp-top">' + rpHtml('bt', BTR, [], 'Tuyến') + '</div>';
+  const top = '<div class="gp-top">' + rpHtml('bt', BTR, [], 'Tuyến') +
+    '<a class="act act-soft bt55" style="align-self:flex-start;display:' + ($('tabLap').hidden ? 'none' : 'inline-flex') + ';align-items:center;text-decoration:none" href="Bang-tai-55-rut-them-xe-9.html" target="_blank" rel="noopener" title="Mở bảng tài tuyến 55 (tab mới)">📋 Bảng tài 55</a></div>';
   if (!BT) { $('stats').innerHTML = ''; setOut(top); return; }
   const bl = btBlocks();
   $('stats').innerHTML = BT.routes.map(r => '<div class="stat e-n"><b>' + r.ben.reduce((s, b) => s + b.rows.length, 0) + '</b>Chuyến tuyến ' + esc(r.tuyen) + '</div>').join('');
