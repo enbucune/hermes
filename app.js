@@ -108,8 +108,8 @@ function getVk() { try { return localStorage.getItem('web_vk') || ''; } catch (e
 /** Tài khoản EBMS + GPS3 của người đang đăng nhập (mở két trên máy này). Thiếu -> lỗi e.cred, mở khung 🔐. */
 function getCred() {
   return ketMo(getVk(), ME && ME.v).catch(function () {
-    const e = new Error(ME && ME.v ? 'Máy này chưa mở được két tài khoản — đăng xuất rồi đăng nhập lại' : 'Chưa có tài khoản EBMS / GPS3 của bạn — nhập ở 👤 Tài khoản → 🔐 EBMS & GPS3');
-    e.cred = 'eb'; showKet(e.message);
+    const e = new Error(ME && ME.v ? 'Máy này chưa mở được két tài khoản — đăng xuất rồi đăng nhập lại' : 'Chưa có tài khoản EBMS / GPS3 của bạn — nhập ở 👤 Tài khoản, dòng EBMS / GPS3 bấm Thêm');
+    e.cred = 'eb'; showKet(e.message, ME && ME.v ? '' : 'ket');
     throw e;
   });
 }
@@ -170,7 +170,7 @@ function apiErr(data) {
   if (data && data.futa) e.futa = true;
   if (data && data.futaLogin) e.futaLogin = true;   // ⚡ Tự chỉnh: chưa đăng nhập FUTA riêng / hết phiên
   if (data && data.field) e.field = data.field;
-  if (data && data.cred && USER_MODE) { e.cred = data.cred; showKet(e.message); }   // thiếu / sai tài khoản EBMS hoặc GPS3
+  if (data && data.cred && USER_MODE) { e.cred = data.cred; showKet(e.message, data.cred); }   // thiếu / sai tài khoản EBMS hoặc GPS3
   return e;
 }
 
@@ -2395,19 +2395,80 @@ function showAuth(tab) {
   $('authTabs').querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === tab); });
   document.querySelectorAll('#auth .fe, #auth .auth-err').forEach(function (el) { el.textContent = ''; el.classList.remove('ok'); });
   if (tab === 'acc' && ME) {
-    $('accInfo').innerHTML = '<b>' + esc(ME.name) + '</b><span>SĐT: ' + esc(ME.phone) + '</span><span>CityBus (FUTA): ' + esc(ME.futa) + '</span><span id="accKet">EBMS / GPS3: …</span>';
-    ketMo(getVk(), ME.v).then(function (c) { $('accKet').textContent = 'EBMS: ' + c.eb.u + ' · GPS3: ' + c.g3.u; },
-      function () { $('accKet').textContent = ME.v ? '🔐 EBMS / GPS3: máy này chưa mở được két (đăng nhập lại)' : '🔐 EBMS / GPS3: chưa nhập'; });
+    $('accInfo').innerHTML = '<b>' + esc(ME.name) + '</b><span>SĐT: ' + esc(ME.phone) + '</span>';
+    $('fFuta').hidden = $('fKet').hidden = true;
+    const me = ME;
+    KET_CU = null; KET_TT = ME.v ? 'cho' : 'chua'; accTk();
+    KET_P = !ME.v ? Promise.resolve() : ketMo(getVk(), ME.v).then(function (c) { if (ME === me) { KET_CU = c; KET_TT = 'co'; accTk(); } },
+      function () { if (ME === me) { KET_TT = 'khong'; accTk(); } });
+    return;   // ô nhập đang ẩn: khỏi đặt con trỏ
   }
   const f = document.querySelector('#auth [data-pane="' + tab + '"] input');
   if (f) setTimeout(function () { f.focus(); }, 50);
 }
+// ===== TÀI KHOẢN ĐÃ LƯU (03/12/2026): FUTA / EBMS / GPS3 đã có thì hiện "✅ Đã có" + nút Thay đổi, bấm mới mở ô nhập =====
+// EBMS + GPS3 nằm chung 1 két: đổi riêng 1 bên thì bên kia lấy lại từ két đang lưu (KET_CU), máy chủ vẫn đăng nhập thử cả hai rồi mới cất.
+let KET_CU = null, KET_TT = 'chua', KET_P = Promise.resolve();   // KET_TT: cho (đang mở két) / co / chua (chưa lưu) / khong (máy này chưa mở được)
+function accTk() {
+  const dong = function (ten, u, ghi, nut) {
+    return '<div class="acc-row"><span class="acc-ten">' + ten + '</span><span class="acc-tt">' +
+      (u ? '<b>' + esc(u) + '</b><i class="acc-co">✅ Đã có</i>' : '<i class="acc-chua">' + ghi + '</i>') + '</span>' +
+      (nut ? '<button type="button" class="btn-soft" data-doi="' + nut[0] + '">' + nut[1] + '</button>' : '') + '</div>';
+  };
+  const c = KET_CU, vk = !!getVk();
+  const ket = function (k, ten) {
+    if (KET_TT === 'co') return dong(ten, c[k] && c[k].u, 'Chưa có', ['' + k, c[k] && c[k].u ? 'Thay đổi' : 'Thêm']);
+    if (KET_TT === 'cho') return dong(ten, '', 'Đang mở két…', null);
+    if (KET_TT === 'chua') return dong(ten, '', 'Chưa có', ['ket', 'Thêm']);
+    return dong(ten, '', vk ? 'Đã lưu nhưng máy này chưa mở được' : 'Đã lưu · đăng xuất rồi đăng nhập lại để mở', vk ? ['ket', 'Nhập lại'] : null);
+  };
+  $('accTk').innerHTML = dong('FUTA', ME && ME.futa, 'Chưa có', ['futa', ME && ME.futa ? 'Thay đổi' : 'Thêm']) +
+    ket('eb', 'EBMS') + ket('g3', 'GPS3');
+}
+/** Mở ô nhập để đổi: futa / eb (chỉ EBMS) / g3 (chỉ GPS3) / ket (cả EBMS + GPS3). Tên tài khoản điền sẵn, chỉ cần gõ mật khẩu. */
+function accDoi(k) {
+  if (!ME) return;
+  $('accOk').textContent = ''; $('accOk').classList.remove('ok');
+  const futa = k === 'futa', f = futa ? $('fFuta') : $('fKet');
+  $('fFuta').hidden = !futa; $('fKet').hidden = futa;
+  f.reset(); f.querySelectorAll('.fe, .auth-err').forEach(function (el) { el.textContent = ''; el.classList.remove('ok'); });
+  if (futa) f.elements.futaUser.value = ME.futa || '';
+  else {
+    if ((k === 'eb' || k === 'g3') && !KET_CU) k = 'ket';   // chưa mở được két: nhập cả hai
+    f.dataset.nhom = k;
+    f.querySelectorAll('[data-nhom]').forEach(function (g) { g.hidden = k !== 'ket' && g.dataset.nhom !== k; });
+    $('ketT').textContent = k === 'eb' ? '🔐 Đổi tài khoản EBMS' : k === 'g3' ? '🔐 Đổi tài khoản GPS3' : '🔐 Nhập EBMS + GPS3';
+    $('ketLuu').textContent = k === 'eb' ? 'Lưu EBMS' : k === 'g3' ? 'Lưu GPS3' : 'Lưu EBMS + GPS3';
+    if (KET_CU) { f.elements.ebUser.value = (KET_CU.eb && KET_CU.eb.u) || ''; f.elements.g3User.value = (KET_CU.g3 && KET_CU.g3.u) || ''; }
+  }
+  setTimeout(function () {
+    const o = Array.prototype.filter.call(f.querySelectorAll('input'), function (i) { return !i.closest('[hidden]'); });
+    const i = o.filter(function (x) { return !x.value; })[0] || o[0];
+    f.scrollIntoView({ block: 'nearest' }); if (i) i.focus();
+  }, 50);
+}
+function accXong(text) {   // lưu xong: gập ô nhập, vẽ lại 3 dòng, báo xanh
+  showAuth('acc'); $('accOk').textContent = text; $('accOk').classList.add('ok');
+}
+/** Đổi riêng EBMS hoặc GPS3: bên không đổi lấy từ két đang lưu. */
+function ketGop(v) {
+  const n = $('fKet').dataset.nhom, c = KET_CU;
+  if (n === 'eb' && c && c.g3) return Object.assign({}, v, { g3User: c.g3.u, g3Pass: c.g3.p });
+  if (n === 'g3' && c && c.eb) return Object.assign({}, v, { ebUser: c.eb.u, ebPass: c.eb.p });
+  return v;
+}
+$('accTk').addEventListener('click', function (ev) { const b = ev.target.closest('[data-doi]'); if (b) accDoi(b.dataset.doi); });
+document.querySelectorAll('#auth [data-huy]').forEach(function (b) {
+  b.onclick = function () { const f = b.closest('form'); f.reset(); f.hidden = true; };
+});
 /** Mở mục Tài khoản ở khung 🔐 EBMS & GPS3, kèm lý do. */
-function showKet(why) {
+function showKet(why, kind) {
   if (!USER_MODE || !ME) return;
   showAuth('acc');
-  const f = $('fKet'); f.querySelector('.auth-err').textContent = why ? '⚠️ ' + why : '';
-  setTimeout(function () { f.scrollIntoView({ block: 'center' }); const i = f.querySelector('input'); if (i) i.focus(); }, 60);
+  KET_P.then(function () {
+    accDoi(kind === 'eb' || kind === 'g3' ? kind : 'ket');
+    $('fKet').querySelector('.auth-err').textContent = why ? '⚠️ ' + why : '';
+  });
 }
 function authOk(form, text) { const el = form.querySelector('.auth-err'); el.textContent = text; el.classList.add('ok'); }
 function hideAuth() { $('auth').hidden = true; }
@@ -2421,7 +2482,8 @@ function authForm(form, busyText, check, send, done) {
     form.querySelectorAll('.fe, .auth-err').forEach(function (el) { el.textContent = ''; el.classList.remove('ok'); });
     const v = {}; form.querySelectorAll('input[name]').forEach(function (i) { v[i.name] = i.value.trim(); });
     const showErr = function (e) {
-      const el = (e.field && form.querySelector('.fe[data-for="' + e.field + '"]')) || form.querySelector('.auth-err');
+      const fe = e.field && form.querySelector('.fe[data-for="' + e.field + '"]');
+      const el = (fe && !fe.closest('[hidden]') ? fe : null) || form.querySelector('.auth-err');
       el.textContent = '❌ ' + loiTen(e);
     };
     const bad = check(v); if (bad) { showErr(bad); return; }
@@ -2471,16 +2533,19 @@ authForm($('fReg'), 'Đang kiểm tra tài khoản FUTA...', function (v) {
 }, onLogin);
 
 // 🔐 Cập nhật tài khoản EBMS + GPS3 (đổi mật khẩu EBMS / GPS3, hoặc máy chủ báo sai): thử đăng nhập rồi mới cất két
-authForm($('fKet'), 'Đang thử đăng nhập EBMS + GPS3...', credThieu, function (v) {
+authForm($('fKet'), 'Đang thử đăng nhập EBMS + GPS3...', function (v) { return credThieu(ketGop(v)); }, function (v) {
   if (!getVk()) return Promise.reject(new Error('Máy này chưa có chìa két — đăng xuất rồi đăng nhập lại'));
-  const cred = credTu(v);
+  const cred = credTu(ketGop(v));
   return ketKhoa(getVk(), cred).then(function (ket) { return apiPost({ action: 'ket', v: ket, cred: cred }, 90000); });
-}, function (res) { setMe(res.user); showAuth('acc'); authOk($('fKet'), '✅ Đã lưu tài khoản EBMS + GPS3 (đã khoá bằng mật khẩu web của bạn)'); });
+}, function (res) {
+  const n = $('fKet').dataset.nhom;
+  setMe(res.user); accXong('✅ Đã lưu tài khoản ' + (n === 'eb' ? 'EBMS' : n === 'g3' ? 'GPS3' : 'EBMS + GPS3') + ' (đã khoá bằng mật khẩu web của bạn)');
+});
 
 authForm($('fFuta'), 'Đang kiểm tra tài khoản FUTA...', function (v) {
   return v.futaUser && v.futaPass ? null : { field: 'futa', message: 'Chưa nhập đủ tài khoản và mật khẩu FUTA' };
 }, function (v) { return apiPost({ action: 'futa', futaUser: v.futaUser, futaPass: v.futaPass }, 90000); },
-function (res) { setMe(res.user); showAuth('acc'); authOk($('fFuta'), '✅ Đã cập nhật tài khoản FUTA'); });
+function (res) { setMe(res.user); accXong('✅ Đã cập nhật tài khoản FUTA'); });
 
 authForm($('fPw'), 'Đang đổi...', function (v) {
   if (!v.old) return { field: 'old', message: 'Chưa nhập mật khẩu cũ' };

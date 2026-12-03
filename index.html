@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=67">
+<link rel="stylesheet" href="style.css?v=68">
 <script src="theme.js?v=2"></script>
 </head>
 <body data-tab="xem">
@@ -215,21 +215,29 @@
 
     <div data-pane="acc" hidden>
       <div class="acc-info" id="accInfo"></div>
-      <form id="fFuta" autocomplete="off">
-        <div class="auth-sec">🔗 Nhập lại tài khoản FUTA<small>Dùng khi bạn đổi mật khẩu FUTA hoặc web báo phiên FUTA hết hạn.</small></div>
+      <!-- 03/12/2026: tài khoản đã lưu hiện "✅ Đã có" + nút Thay đổi; bấm mới mở ô nhập (app.js: accTk / accDoi) -->
+      <div class="auth-sec">🔗 Tài khoản đã lưu<small>Mật khẩu đã lưu không hiện lại. Đổi mật khẩu FUTA / EBMS / GPS3 thì bấm Thay đổi ở dòng đó.</small></div>
+      <div class="acc-tk" id="accTk"></div>
+      <div class="auth-err" id="accOk"></div>
+      <form id="fFuta" autocomplete="off" hidden>
+        <div class="auth-sec">🔗 Đổi tài khoản FUTA<small>Dùng khi bạn đổi mật khẩu FUTA hoặc web báo phiên FUTA hết hạn.</small></div>
         <div class="field"><label>Tài khoản FUTA</label><input type="text" name="futaUser" autocomplete="off"></div>
         <div class="field"><label>Mật khẩu FUTA</label><input type="password" name="futaPass" autocomplete="off"><small class="fe" data-for="futa"></small></div>
         <div class="auth-err"></div>
-        <button type="submit" class="btn-soft">Cập nhật FUTA</button>
+        <div class="acc-nut"><button type="submit" class="btn-soft">Lưu FUTA</button><button type="button" class="acc-huy" data-huy="1">Huỷ</button></div>
       </form>
-      <form id="fKet" autocomplete="off">
-        <div class="auth-sec">🔐 EBMS &amp; GPS3<small>Đổi mật khẩu EBMS / GPS3 thì nhập lại ở đây. Khoá bằng mật khẩu web của bạn, máy chủ không đọc được.</small></div>
-        <div class="field"><label>Tài khoản EBMS</label><input type="text" name="ebUser" autocomplete="off"></div>
-        <div class="field"><label>Mật khẩu EBMS</label><input type="password" name="ebPass" autocomplete="off"><small class="fe" data-for="cred_eb"></small></div>
-        <div class="field"><label>Tài khoản GPS3 (Bình Anh)</label><input type="text" name="g3User" autocomplete="off"></div>
-        <div class="field"><label>Mật khẩu GPS3</label><input type="password" name="g3Pass" autocomplete="off"><small class="fe" data-for="cred_g3"></small></div>
+      <form id="fKet" autocomplete="off" hidden>
+        <div class="auth-sec"><span id="ketT">🔐 EBMS &amp; GPS3</span><small>Web đăng nhập thử rồi mới lưu. Khoá bằng mật khẩu web của bạn, máy chủ không đọc được.</small></div>
+        <div data-nhom="eb">
+          <div class="field"><label>Tài khoản EBMS</label><input type="text" name="ebUser" autocomplete="off"></div>
+          <div class="field"><label>Mật khẩu EBMS</label><input type="password" name="ebPass" autocomplete="off"><small class="fe" data-for="cred_eb"></small></div>
+        </div>
+        <div data-nhom="g3">
+          <div class="field"><label>Tài khoản GPS3 (Bình Anh)</label><input type="text" name="g3User" autocomplete="off"></div>
+          <div class="field"><label>Mật khẩu GPS3</label><input type="password" name="g3Pass" autocomplete="off"><small class="fe" data-for="cred_g3"></small></div>
+        </div>
         <div class="auth-err"></div>
-        <button type="submit" class="btn-soft">Lưu EBMS + GPS3</button>
+        <div class="acc-nut"><button type="submit" class="btn-soft" id="ketLuu">Lưu</button><button type="button" class="acc-huy" data-huy="1">Huỷ</button></div>
       </form>
       <form id="fPw" autocomplete="off">
         <div class="auth-sec">🔑 Đổi mật khẩu web</div>
@@ -246,7 +254,7 @@
 </div>
 
 <script src="icons.js?v=1"></script>
-<script src="app.js?v=78"></script>
+<script src="app.js?v=79"></script>
 <script src="lapbt.js?v=48"></script>
 </body>
 </html>
