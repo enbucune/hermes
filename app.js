@@ -15,6 +15,29 @@ function msg(t, cls) { // cls: ok / warn (xong nhưng có lỗi) / err / info; t
     if (r.top > window.innerHeight - 60 || r.bottom < 0) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 }
+// ===== LỖI HỆ THỐNG (03/12/2026, anh dặn): người dùng không cần đọc lỗi kỹ thuật =====
+// Lỗi lập trình trên trình duyệt (TypeError...) -> web chỉ hiện LOI_CHUNG, nội dung đủ gửi về tab Log (máy chủ: action 'loiweb').
+// Lỗi hệ thống phía máy chủ thì máy chủ đã tự đổi thành câu chung + mã (Web.gs: web_loiHeThong_). Lỗi người dùng vẫn hiện như cũ.
+const LOI_CHUNG = 'Web đang gặp lỗi, thử lại sau ít phút. Đã ghi lại để kiểm tra.';
+const LOI_JS = /^(TypeError|ReferenceError|RangeError|SyntaxError|URIError|EvalError)$/;
+const LOI_DA = {};
+let LOI_N = 0;
+function baoLoi(e, noi) {   // gửi 1 lỗi về tab Log; mỗi lỗi 1 lần, tối đa 5 lỗi / lần mở web; không bao giờ làm hỏng việc đang làm
+  try {
+    const t = String((e && (e.stack || e.message)) || e).slice(0, 600);
+    if (LOI_DA[t.slice(0, 160)] || ++LOI_N > 5) return;
+    LOI_DA[t.slice(0, 160)] = 1;
+    if (!(USER_MODE ? getSid() : getKey())) return;   // chưa vào web: chưa có mã để gửi
+    apiOnce({ action: 'loiweb', noi: String(noi || (typeof MODE !== 'undefined' ? MODE : '') || 'trang').slice(0, 40), loi: t, ua: navigator.userAgent.slice(0, 120) }, 20000).catch(function () { /* bỏ */ });
+  } catch (x) { /* bỏ */ }
+}
+/** Câu lỗi để hiện cho người dùng: lỗi lập trình -> câu chung (và gửi về log); còn lại giữ nguyên. */
+function loiTen(e) {
+  if (e && LOI_JS.test(e.name)) { baoLoi(e); return LOI_CHUNG; }
+  return (e && e.message) || String(e || 'Lỗi không xác định');
+}
+window.addEventListener('error', function (ev) { if (ev.error) baoLoi(ev.error, 'trang'); });
+window.addEventListener('unhandledrejection', function (ev) { if (ev.reason && LOI_JS.test(ev.reason.name)) baoLoi(ev.reason, 'promise'); });
 const busy = () => document.body.classList.contains('is-busy');   // đang chạy 1 thao tác (nút bị khoá)
 function xoaMan() { $('out').innerHTML = ''; $('stats').innerHTML = ''; }
 // Hàng chip số liệu (không bấm được): [tên, số, class màu]
@@ -39,8 +62,9 @@ const GOOGLE_CLIENT_ID = '';
 const USER_MODE_ALL = false;
 const USER_MODE = USER_MODE_ALL || (function () { try { return localStorage.getItem('web_tk2') === '1'; } catch (e) { return false; } })();
 function tk2Thoat() {
-  ['web_tk2', 'web_tk2k', 'web_sid', 'web_vk'].forEach(function (k) { localStorage.removeItem(k); });
-  location.reload();
+  const xong = function () { ['web_tk2', 'web_tk2k', 'web_sid', 'web_vk'].forEach(function (k) { localStorage.removeItem(k); }); location.reload(); };
+  // 03/12/2026: báo máy chủ xoá phiên trước (trước chỉ xoá trên máy -> phiên nằm lại mãi trong kho của máy chủ)
+  if (getSid()) apiPost({ action: 'logout' }, 15000).then(xong, xong); else xong();
 }
 
 // ===== MÃ TRUY CẬP + TÊN (khi tắt tài khoản, mã khớp Script Property WEB_KEY): nhập 1 lần ở khung "Vào web", lưu trên máy này =====
@@ -90,6 +114,7 @@ function getCred() {
   });
 }
 function credTu(v) { return { eb: { u: v.ebUser, p: v.ebPass }, g3: { u: v.g3User, p: v.g3Pass } }; }
+function credTrong(v) { return !v.ebUser && !v.ebPass && !v.g3User && !v.g3Pass; }
 function credThieu(v) { return !v.ebUser || !v.ebPass ? { field: 'cred_eb', message: 'Chưa nhập đủ tài khoản EBMS' } : !v.g3User || !v.g3Pass ? { field: 'cred_g3', message: 'Chưa nhập đủ tài khoản GPS3' } : null; }
 
 // ===== GỌI MÁY CHỦ (tự thử lại khi lỗi kết nối) =====
@@ -198,24 +223,36 @@ let FAV_CODES = []; // tuyến cụm (Script Property FB_ROUTES)
 const RP = {};      // ô chọn nhiều tuyến dùng chung (GPS, về bến): tên -> { set, change }, xem rpHtml
 const routeText = r => r.code + (r.name ? ' — ' + r.name : '');
 
+// MỞ WEB HIỆN NGAY (03/12/2026): danh sách tuyến lần trước lưu trên máy (routes_luu) -> mở web là có tuyến, tự xem Tổng quan luôn,
+// không phải chờ máy chủ trả danh sách (1–3 giây). Máy chủ trả bản mới thì thay vào + lưu lại cho lần sau.
+const ROUTES_LUU = 'routes_luu';
+let MO_DAU_XONG = false;
+function routesDung(res) {
+  const favSet = new Set(res.fav); FAV_CODES = (res.fav || []).slice();
+  // tuyến "Hay dùng" lên đầu danh sách gợi ý
+  ROUTES = res.routes.filter(r => favSet.has(r.code)).concat(res.routes.filter(r => !favSet.has(r.code)));
+  const last = localStorage.getItem('last_route');
+  if (last && !$('route').value) $('route').value = last;
+  $('route').placeholder = 'Bấm để chọn, hoặc gõ số / tên tuyến (vd: 30, 01, cong vien)';
+  if (RB) rbDraw(); // đang mở danh sách lúc tuyến tải xong
+  if (!MO_DAU_XONG) { MO_DAU_XONG = true; moDau(); }   // chỉ 1 lần: bản lưu trên máy chạy trước thì bản máy chủ khỏi chạy lại
+}
 function loadRoutes() {
   if (USER_MODE && !getSid()) { showAuth('login'); return; }
   if (!USER_MODE && (!getKey() || !getWho())) { openHello(); return; }
+  try {
+    const luu = JSON.parse(localStorage.getItem(ROUTES_LUU) || 'null');
+    if (luu && Array.isArray(luu.routes) && luu.routes.length && !ROUTES.length) routesDung(luu);
+  } catch (e) { localStorage.removeItem(ROUTES_LUU); }
   api({ action: 'routes' }).then(function (res) {
     setMe(res.me);
-    const favSet = new Set(res.fav); FAV_CODES = (res.fav || []).slice();
-    // tuyến "Hay dùng" lên đầu danh sách gợi ý
-    ROUTES = res.routes.filter(r => favSet.has(r.code)).concat(res.routes.filter(r => !favSet.has(r.code)));
-    const last = localStorage.getItem('last_route');
-    if (last && !$('route').value) $('route').value = last;
-    $('route').placeholder = 'Bấm để chọn, hoặc gõ số / tên tuyến (vd: 30, 01, cong vien)';
-    if (RB) rbDraw(); // đang mở danh sách lúc tuyến tải xong
-    msg('');
-    moDau();
+    routesDung(res);
+    try { localStorage.setItem(ROUTES_LUU, JSON.stringify({ routes: res.routes, fav: res.fav || [] })); } catch (e) { /* máy hết chỗ: lần sau tải như cũ */ }
+    if (/Danh sách tuyến đang tải|Kết nối chập chờn/.test($('msg').textContent)) msg('');
   }).catch(function (e) {
     if (e.login) return;
     if (!USER_MODE && /mã truy cập/i.test(e.message)) { openHello(e.message.replace(' (key)', '')); return; }
-    msg('❌ ' + e.message, 'err');
+    msg('❌ ' + loiTen(e), 'err');
   });
 }
 loadRoutes();
@@ -252,6 +289,7 @@ function enterRun(e) {
   if (e.key !== 'Enter') return;
   e.preventDefault();
   DAY_DA = isoDate();
+  if (TAB === 'xem' && MODE === 'cum' && (e.target.id === 'date' || !$('route').value.trim())) { cumMo(); return; }
   if (TAB === 'xem') rerunCheck(); else if (TAB === 'bt') btRun(); else if (TAB === 'lap') $('btnLap').click();
 }
 $('route').onkeydown = enterRun;
@@ -260,6 +298,7 @@ $('date').onkeydown = enterRun;
 function rerunCurrent(doiTuyen) {
   DAY_DA = isoDate();
   if (TAB === 'bt') { if (!doiTuyen && BTR.size) btRun(); return; }   // Bảng tài có ô chọn tuyến riêng
+  if (TAB === 'xem' && MODE === 'cum') { if (!doiTuyen) cumMo(); else if (sel().id) $('btnOv').click(); return; }   // cả cụm: đổi ngày = đọc lại cụm, chọn tuyến = mở tuyến đó
   if (TAB !== 'xem' || !sel().id || !isoDate()) return;
   if (MODE === 'gps') { ovNen(); if (!doiTuyen && GPSR.size) gpsFind(); return; }   // GPS có ô chọn tuyến riêng
   if (MODE === 'auto') { ovNen(); auHoiCa(); return; }   // đổi tuyến / ngày ở màn Chỉnh lệnh: hỏi lại ca
@@ -443,7 +482,7 @@ function moXem(mode, action, cho, ve, extra, ms) {
   const id = ++VIEW_ID;
   MODE = mode; xoaMan(); msg(cho); syncView();
   nap(action, s, extra, ms).then(function (res) { ovCards(); if (id === VIEW_ID) { if (res.at) showDataAt(res.at); ve(res, s); } })
-    .catch(function (e) { ovCards(); if (id === VIEW_ID) msg('❌ ' + e.message, 'err'); });   // bắt cả lỗi ném ra lúc vẽ
+    .catch(function (e) { ovCards(); if (id === VIEW_ID) msg('❌ ' + loiTen(e), 'err'); });   // bắt cả lỗi ném ra lúc vẽ
 }
 // Tải ngầm giờ chạy + lệnh để các ô có số và màn Tổng quan ghép được theo xe
 function ovNen() {
@@ -451,7 +490,7 @@ function ovNen() {
   const s = sel(); if (!s.id || !isoDate()) return;
   const xong = function (res) { ovCards(); if (MODE !== 'ov') return; if (res && res.at && res._key === curKey()) showDataAt(res.at); renderOv(); };
   LV_LOI = '';
-  nap('load', s).then(xong, function (e) { ovCards(); if (MODE === 'ov') msg('❌ ' + e.message, 'err'); });
+  nap('load', s).then(xong, function (e) { ovCards(); if (MODE === 'ov') msg('❌ ' + loiTen(e), 'err'); });
   nap('lvc', s, null, 180000).then(xong, function () { LV_LOI = s.id + '|' + isoDate(); xong(); });
 }
 // ===== ĐẨY LỆNH (anh dặn 18/11/2026): lệnh ngày D phải ĐẨY ("Đã xác nhận hoàn thành" trên trang Lệnh vận chuyển điện tử) trước 12:00 ngày D+2.
@@ -475,7 +514,7 @@ function dayNen() {
     if (DAY_KEY === key) dayVe(res, s);
   }).catch(function (e) {
     if (DAY[key] === me) delete DAY[key];
-    if (DAY_KEY === key) { bar.className = 'day-bar err'; bar.textContent = '📤 Chưa xem được lệnh hôm kia đã đẩy chưa: ' + e.message; }
+    if (DAY_KEY === key) { bar.className = 'day-bar err'; bar.textContent = '📤 Chưa xem được lệnh hôm kia đã đẩy chưa: ' + loiTen(e); }
   });
 }
 function dayVe(r, s) {
@@ -557,7 +596,7 @@ function renderOv() {
     if (!x) return '<span class="ov-ok">✓</span>';
     return (x.level === 'bad' ? '🔴 ' : '🟠 ') + esc(x.loi[0] || x.cb[0] || '') + (x.loi.length + x.cb.length > 1 ? ' <span class="muted">+' + (x.loi.length + x.cb.length - 1) + '</span>' : '');
   };
-  let out = '';
+  let out = cumNut();   // 03/12/2026: nút mở bảng cả cụm
   if (viec.length) out += '<table class="ov"><thead><tr><th>Xe</th><th>Chuyến</th><th>Giờ chạy</th><th>Mất chuyến</th><th>Lệnh</th></tr></thead><tbody>' +
     viec.map(b => '<tr class="ov-r" data-xe="' + esc(b.xe) + '"><td><button type="button" class="ov-xe">' + esc(b.xe) + '</button></td><td>' + b.n + '</td><td>' + gio(b) + '</td><td>' + mat(b) + '</td><td class="notes">' + lenh(b) + '</td></tr>').join('') + '</tbody></table>';
   else if (all.length) out += '<div class="panel-note ok">✅ Không có xe nào cần xử lý.</div>';
@@ -574,7 +613,9 @@ $('out').addEventListener('click', function (ev) {
 });
 
 $('btnOv').onclick = function () {
-  const s = sel(); if (thieuSel(s)) return;
+  const s = sel();
+  if (!s.id && !$('route').value.trim() && ROUTES.length && cumTuyen().length > 1) { cumMo(); return; }   // ô Tuyến trống: xem cả cụm
+  if (thieuSel(s)) return;
   ++VIEW_ID; MODE = 'ov'; syncView();
   if (!DATA || DATA._key !== curKey()) { xoaMan(); msg('Đang tải...'); }
   else msg('');
@@ -584,7 +625,117 @@ $('btnLoad').onclick = function () {
   moXem('trips', 'load', 'Đang tải...', function (res, s) { CUR = s; msg(''); render(); });   // số liệu đã có ở ô + hàng chip, không nhắc lại
 };
 
-$('q').oninput = $('onlyWarn').onchange = function () { rerender(); };
+// ===== CẢ CỤM (03/12/2026): 1 bảng mọi tuyến cụm (Script Property FB_ROUTES) — giờ chạy lỗi, mất chuyến, xe cần xem, lệnh hôm kia chưa đẩy =====
+// Mỗi tuyến đọc y như ô Tổng quan (load) + dải lệnh hôm kia (lvcday); 3 lượt cùng lúc cho máy chủ đỡ dồn, đọc tới đâu hiện tới đó.
+// Chưa tính ô Lệnh (kiểm tra lệnh nặng, ~1–3 phút / tuyến): bấm 1 tuyến = mở Tổng quan tuyến đó (số đã đọc dùng luôn, khỏi tải lại).
+// Mở: nút "Cả cụm" đầu màn Tổng quan, hoặc xoá trống ô Tuyến rồi bấm ô Tổng quan.
+const CUM_SONG = 3;
+let CUM = null;   // { ngay, hn, at, ds: [{ r, load, day, loiLoad, loiDay }] }
+function cumTuyen() { return FAV_CODES.map(function (c) { return ROUTES.find(function (r) { return r.code === c; }); }).filter(Boolean); }
+function cumNut() {
+  const n = cumTuyen().length;
+  return n > 1 ? '<div class="cum-mo"><button type="button" class="btn-soft" data-cum-mo="1">🗺 Cả cụm · ' + n + ' tuyến</button></div>' : '';
+}
+function cumMo(lamMoi) {
+  if (!ROUTES.length) { msg('Danh sách tuyến đang tải, chờ vài giây rồi bấm lại.', 'info'); return; }
+  if (!isoDate()) { msg('❌ Ngày chưa đúng, gõ dạng dd/mm/yyyy.', 'err'); $('date').focus(); return; }
+  const ds = cumTuyen();
+  if (!ds.length) { msg('Chưa có danh sách tuyến cụm (Script Property FB_ROUTES), báo người quản lý web.', 'info'); return; }
+  const ngay = isoDate();
+  ++VIEW_ID; MODE = 'cum'; LAST_RO = 'btnOv'; $('q').value = ''; xoaMan(); msg(''); syncView();
+  if (!lamMoi && CUM && CUM.ngay === ngay && CUM.hn === vnTodayIso() && Date.now() - CUM.at < NAP_TTL) { renderCum(); return; }
+  // lệnh hôm kia tính theo HÔM NAY (không theo ô ngày): đổi ngày thì dùng lại số vừa đọc (2 phút), khỏi đọc lại
+  const cu = !lamMoi && CUM && CUM.hn === vnTodayIso() ? CUM : null;
+  const me = CUM = { ngay: ngay, hn: vnTodayIso(), at: Date.now(), ds: ds.map(function (r) {
+    const o = cu && cu.ds.find(function (x) { return x.r.id === r.id && x.day && Date.now() - x.dayAt < DAY_TTL; });
+    return o ? { r: r, day: o.day, dayAt: o.dayAt } : { r: r };
+  }) };
+  const them = lamMoi ? { nocache: '1' } : {};
+  const viec = me.ds.map(function (x) {   // giờ chạy + mất chuyến các tuyến trước, lệnh hôm kia sau
+    return function () {
+      return api(Object.assign({ _nen: 1, action: 'load', routeId: String(x.r.id), label: x.r.code, date: me.ngay }, them), 90000, 1)
+        .then(function (res) { x.load = res; }, function (e) { x.loiLoad = loiTen(e); });
+    };
+  }).concat(me.ds.filter(function (x) { return !x.day; }).map(function (x) {
+    return function () {
+      return api(Object.assign({ _nen: 1, action: 'lvcday', routeId: String(x.r.id), label: x.r.code, date: me.hn }, them), 90000, 1)
+        .then(function (res) { x.day = res.ngay ? res : null; x.dayAt = Date.now(); if (!res.ngay) x.loiDay = 'máy chủ cũ'; }, function (e) { x.loiDay = loiTen(e); });
+    };
+  }));
+  let i = 0;
+  const chay = function () {
+    if (CUM !== me || i >= viec.length) return null;
+    return viec[i++]().then(function () { if (CUM === me && MODE === 'cum') renderCum(); return chay(); });
+  };
+  for (let k = 0; k < CUM_SONG; k++) chay();
+  renderCum();
+}
+function cumSo(d) {   // số của 1 tuyến từ kết quả load — như ô Tổng quan nhưng chưa tính lệnh
+  const xe = new Set(), mau = { red: 0, yellow: 0, green: 0, purple: 0 };
+  d.rows.forEach(function (r) {
+    let co = false;
+    WHY_KEYS.forEach(function (k) { if (r.k.indexOf(k) !== -1) { mau[k]++; co = true; } });
+    if (co && plateK(r.xe)) xe.add(plateK(r.xe));
+  });
+  d.missed.forEach(function (t) { if (plateK(t.xe)) xe.add(plateK(t.xe)); });
+  const dx = d.missed.filter(isDx).length;
+  return { total: d.stats.total, warn: d.stats.warn, mau: mau, mat: d.missed.length - dx, dx: dx, xe: xe.size };
+}
+function renderCum() {
+  const C = CUM; if (!C) return;
+  const q = norm($('q').value);
+  const dangDoc = C.ds.reduce(function (n, x) { return n + (x.load || x.loiLoad ? 0 : 1) + (x.day || x.loiDay ? 0 : 1); }, 0);
+  const cho = '<span class="muted">…</span>', loi = function (t) { return '<span class="pill p-warn" title="' + esc(t) + '">chưa đọc được</span>'; };
+  const ok = '<span class="ov-ok">✓</span>';
+  let coViec = 0, nMat = 0, chuaDay = 0, han = '', ngayLenh = '';
+  C.ds.forEach(function (x) {
+    if (x.load) { const s = x.so = x.so || cumSo(x.load); if (s.xe) coViec++; nMat += s.mat; }
+    if (x.day) { ngayLenh = x.day.ngay.slice(0, 5); han = x.day.han; if (x.day.chua.length) chuaDay++; }
+  });
+  const rows = C.ds.map(function (x, i) { return { x: x, i: i }; })
+    .filter(function (o) { return !q || norm(routeText(o.x.r)).indexOf(q) !== -1; });
+  const nd = C.ngay.slice(8) + '/' + C.ngay.slice(5, 7);
+  let out = '<div class="panel-note ' + (dangDoc ? 'busy' : coViec || chuaDay ? '' : 'ok') + '">🗺 <b>Cả cụm · ' + C.ds.length + ' tuyến · ngày ' + nd + '</b>' +
+    (dangDoc ? ' — đang đọc, còn ' + dangDoc + ' lượt…' : ': ' + (coViec ? coViec + ' tuyến có xe cần xem' : 'không tuyến nào có xe cần xem') +
+      (nMat ? ' · ' + nMat + ' mất chuyến' : '') + (ngayLenh ? ' · lệnh ' + ngayLenh + ': ' + (chuaDay ? chuaDay + ' tuyến chưa đẩy đủ (hạn ' + esc(han) + ')' : 'đã đẩy đủ') : '')) +
+    '. Bấm 1 tuyến để mở Tổng quan tuyến đó.</div>';
+  out += '<table class="ov cum"><thead><tr><th>Tuyến</th><th>Chuyến</th><th>Giờ chạy</th><th>Mất chuyến</th><th title="Xe có giờ chạy lỗi hoặc mất chuyến (chưa tính lệnh)">Xe cần xem</th><th>Lệnh ' +
+    (ngayLenh || 'hôm kia') + ' chưa đẩy</th></tr></thead><tbody>' + rows.map(function (o) {
+      const x = o.x, s = x.so, d = x.day;
+      const gio = !s ? (x.loiLoad ? loi(x.loiLoad) : cho) : !s.warn ? ok :
+        WHY_KEYS.filter(function (k) { return s.mau[k]; }).map(function (k) { return '<span class="ov-c ov-' + k + '">' + s.mau[k] + '</span>'; }).join('');
+      const mat = !s ? (x.loiLoad ? '' : cho) : (s.mat ? '<span class="pill p-mat">' + s.mat + ' mất</span> ' : '') + (s.dx ? '<span class="pill p-dx">' + s.dx + ' đề xuất</span>' : '') || ok;
+      const xe = !s ? (x.loiLoad ? '' : cho) : s.xe ? '<b class="cum-n">' + s.xe + '</b>' : ok;
+      const lenh = !d ? (x.loiDay ? loi(x.loiDay) : cho) : !d.total ? '<span class="muted">không có lệnh</span>' :
+        !d.chua.length ? '<span class="ov-ok">✓ ' + d.total + '</span>' : '<span class="pill ' + (d.qua ? 'p-err' : 'p-warn') + '">' + d.chua.length + '/' + d.total + '</span>';
+      return '<tr class="ov-r' + (s && (s.xe || s.warn) || d && d.chua.length ? '' : ' cum-sach') + '" data-cum="' + o.i + '"><td><button type="button" class="ov-xe">' + esc(x.r.code) + '</button>' +
+        (x.r.name ? ' <span class="cum-ten">' + esc(x.r.name) + '</span>' : '') + '</td><td>' + (s ? s.total : x.loiLoad ? '' : cho) + '</td><td>' + gio + '</td><td>' + mat + '</td><td>' + xe + '</td><td>' + lenh + '</td></tr>';
+    }).join('') + '</tbody></table>';
+  if (!rows.length) out += '<div class="panel-note">Không có tuyến nào khớp ô lọc.</div>';
+  setOut(out);
+  if (!dangDoc) {
+    const at = C.ds.map(function (x) { return x.load && x.load.at; }).filter(Boolean);
+    if (at.length) showDataAt(Math.min.apply(null, at));
+  }
+}
+$('out').addEventListener('click', function (ev) {
+  if (!ev.target.closest) return;
+  if (ev.target.closest('[data-cum-mo]')) { cumMo(); return; }
+  const tr = MODE === 'cum' && ev.target.closest('tr[data-cum]'), x = tr && CUM && CUM.ds[+tr.dataset.cum];
+  if (!x) return;
+  // mở Tổng quan tuyến đó, dùng luôn số vừa đọc (đúng ngày đang chọn) cho khỏi tải lại
+  const key = String(x.r.id) + '|' + CUM.ngay;
+  if (x.load && CUM.ngay === isoDate()) { x.load._key = key; NAP.load = { key: key, cho: false, at: CUM.at, p: Promise.resolve(x.load) }; NAP_LUU.load(x.load); }
+  if (x.day && CUM.hn === vnTodayIso()) DAY[String(x.r.id) + '|' + CUM.hn] = { cho: false, at: x.dayAt, res: x.day };
+  $('route').value = routeText(x.r); localStorage.setItem('last_route', routeText(x.r));
+  $('plate').value = ''; $('q').value = '';
+  $('btnOv').click();
+});
+
+// 03/12/2026: ô lọc chờ ngừng gõ 150 ms mới vẽ lại bảng (bảng dài trên điện thoại: vẽ lại theo từng phím làm gõ bị khựng)
+let Q_HEN = 0;
+$('q').oninput = function () { clearTimeout(Q_HEN); Q_HEN = setTimeout(rerender, 150); };
+$('onlyWarn').onchange = function () { clearTimeout(Q_HEN); rerender(); };
 
 // ===== SO SÁNH EBMS =====
 let EB = null, MODE = 'none';
@@ -608,6 +759,7 @@ function rerender() {
   else if (MODE === 'lap') { if (window.renderLap) window.renderLap(); }
   else if (MODE === 'trips' && DATA) render();
   else if (MODE === 'ov') renderOv();
+  else if (MODE === 'cum') renderCum();
 }
 
 function catOf(loai) {
@@ -855,7 +1007,7 @@ $('btnCopy').onclick = function () {
 };
 function copyText(text, okMsg) {
   const done = function () { msg(okMsg, 'ok'); };
-  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done).catch(function (e) { msg('❌ Không copy được: ' + e.message, 'err'); });
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done).catch(function (e) { msg('❌ Không copy được (trình duyệt đang chặn), thử bấm lại.', 'err'); });
   else { const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); done(); } catch (e) { msg('❌ Không copy được', 'err'); } ta.remove(); }
 }
 
@@ -931,7 +1083,7 @@ $('stats').addEventListener('keydown', function (ev) {
 // ===== 3 MỤC: 🚌 Tuyến (kiểm tra + chỉnh + ký) · 🌙 Tự động (ca 1, ca 2, về bến) · 🗂 Bảng tài (ghép + lập) =====
 // Mỗi thẻ có màn kết quả riêng: đổi thẻ là cất màn cũ, hiện lại đúng màn của thẻ đó (không gọi lại máy chủ). Nhớ thẻ đang mở trên máy này.
 let TAB = 'xem';
-const TAB_OF = { ov: 'xem', trips: 'xem', ebms: 'xem', lvc: 'xem', nv: 'xem', gps: 'xem', auto: 'xem', undo: 'xem', ky: 'xem', ca2: 'ca', bt: 'bt', lap: 'lap' };
+const TAB_OF = { ov: 'xem', cum: 'xem', trips: 'xem', ebms: 'xem', lvc: 'xem', nv: 'xem', gps: 'xem', auto: 'xem', undo: 'xem', ky: 'xem', ca2: 'ca', bt: 'bt', lap: 'lap' };
 const TAB_VIEW = {};   // thẻ -> { mode, m, c, at, ro }: màn + dòng thông báo + giờ dữ liệu đang có
 function viewCat() {
   TAB_VIEW[TAB] = { mode: TAB_OF[MODE] === TAB && $('out').children.length ? MODE : '', m: $('msg').className ? $('msg').textContent : '', c: $('msg').className, at: $('dataAt').textContent, ro: LAST_RO };
@@ -986,7 +1138,7 @@ function tryUnlock(ekey, silent) {
     else if (localStorage.getItem('web_tab') === 'lap') setTab('lap');
   }).catch(function (e) {
     if (silent) { if (!e.net && !e.login && !/tạm khoá/.test(e.message)) { localStorage.removeItem('edit_key'); setUnlocked(false); } return; } // chưa đăng nhập thì giữ mã
-    msg('❌ ' + e.message, 'err');
+    msg('❌ ' + loiTen(e), 'err');
   });
 }
 (function () {
@@ -1002,7 +1154,7 @@ function tryUnlock(ekey, silent) {
   $('btnTk2').onclick = function () {
     apiPost({ action: 'tk2auth', tk2: getEkey() }, 30000).then(function () {
       localStorage.setItem('web_tk2', '1'); location.reload();
-    }).catch(function (e) { closeBox(); msg('❌ ' + e.message, 'err'); });
+    }).catch(function (e) { closeBox(); msg('❌ ' + loiTen(e), 'err'); });
   };
   $('btnLock').onclick = function () { localStorage.removeItem('edit_key'); setUnlocked(false); closeBox(); msg('🔒 Đã khoá lại', 'ok'); };
   if (getEkey() && (getSid() || !USER_MODE)) setTimeout(function () { tryUnlock(getEkey(), true); }, 800); // mã cũ còn đúng thì tự mở lại
@@ -1031,9 +1183,9 @@ $('date').addEventListener('change', function () {   // gõ tay: đổi về đ�
 });
 
 // ===== Ẩn / hiện đồ phụ theo màn đang xem: chỉ hiện thứ màn đó dùng tới =====
-const CUR_BTN = { ov: 'btnOv', trips: 'btnLoad', ebms: 'btnEbms', lvc: 'btnLvc', gps: 'btnGps', nv: 'btnNv' };
+const CUR_BTN = { ov: 'btnOv', cum: 'btnOv', trips: 'btnLoad', ebms: 'btnEbms', lvc: 'btnLvc', gps: 'btnGps', nv: 'btnNv' };
 // ❓ cạnh thanh lọc: mở đúng mục hướng dẫn của màn đang xem (huongdan.html)
-const HD_MUC = { ov: 'tongquan', trips: 'giochay', gps: 'matchuyen', lvc: 'lenh', ebms: 'ebms', nv: 'nhanvien', auto: 'chinhlenh', undo: 'hoantac', bt: 'bangtai' };
+const HD_MUC = { ov: 'tongquan', cum: 'cacum', trips: 'giochay', gps: 'matchuyen', lvc: 'lenh', ebms: 'ebms', nv: 'nhanvien', auto: 'chinhlenh', undo: 'hoantac', bt: 'bangtai' };
 function syncView() {
   const co = $('out').children.length > 0;
   document.body.dataset.mode = MODE;   // CSS ẩn/hiện ô "Chỉ dòng cần xem" theo màn đang xem
@@ -1046,7 +1198,7 @@ function syncView() {
   $('lvcRules').hidden = !co || MODE !== 'lvc';
   document.querySelectorAll('#actions .act').forEach(function (b) { b.classList.toggle('cur', b.id === CUR_BTN[MODE]); });
   $('q').placeholder = { gps: 'Lọc theo tuyến, xe, lịch, bến, tài xế...', undo: 'Lọc theo người lưu, tuyến, xe...', nv: 'Lọc theo tên, chức vụ...',
-    auto: 'Lọc theo xe, mã chuyến, lịch...', bt: 'Tìm biển số xe...', ov: 'Tìm xe...' }[MODE] || 'Lọc theo xe, tên, bến...';
+    auto: 'Lọc theo xe, mã chuyến, lịch...', bt: 'Tìm biển số xe...', ov: 'Tìm xe...', cum: 'Lọc tuyến...' }[MODE] || 'Lọc theo xe, tên, bến...';
 }
 new MutationObserver(syncView).observe($('out'), { childList: true });
 
@@ -1078,7 +1230,10 @@ function futaMe() {
   $('btnFutaOut').hidden = !getFs(); $('btnFutaIn').hidden = on;
 }
 // máy chủ Apps Script chưa dán bản 36 (không biết action futalogin -> trả "Web App đang chạy", không có mã phiên)
-const MAY_CHU_CU = 'Máy chủ Apps Script CHƯA lên bản mới: dán đè user.gs, web.gs, edit.gs rồi Triển khai → Quản lý triển khai → ✏️ Sửa → Phiên bản mới → Triển khai.';
+// Máy chủ chưa lên bản mới (03/12/2026: người dùng chỉ thấy câu ngắn; hướng dẫn cho người quản lý ghi vào tab Log qua baoLoi):
+// dán đè user.gs, web.gs, edit.gs rồi Triển khai → Quản lý triển khai → ✏️ Sửa → Phiên bản mới → Triển khai.
+const MAY_CHU_CU = 'Máy chủ chưa cập nhật bản mới, báo người quản lý web giúp.';
+function mayChuCu() { baoLoi('Máy chủ Apps Script CHƯA lên bản mới (thiếu futalogin / autoplan): dán đè user.gs, web.gs, edit.gs rồi triển khai phiên bản mới', 'may-chu-cu'); return MAY_CHU_CU; }
 
 // ===== KHUNG NỔI: vào web lần đầu / đăng nhập FUTA / tài khoản =====
 let FU_NEXT = null;   // việc chờ sau khi đăng nhập FUTA xong
@@ -1122,11 +1277,11 @@ $('fFutaIn').onsubmit = function (ev) {
   $('fuErr').textContent = ''; $('fuBtn').disabled = true; $('fuBtn').textContent = 'Đang đăng nhập...';
   apiPost({ action: 'futalogin', futaUser: u, futaPass: pw }, 60000).then(function (r) {
     $('fuPass').value = '';
-    if (!r.fs) throw new Error(MAY_CHU_CU);
+    if (!r.fs) throw new Error(mayChuCu());
     setFs(r);
     const next = FU_NEXT; closeBox();
     if (next) next(); else msg('✅ Đã đăng nhập FUTA ' + r.futa, 'ok');
-  }).catch(function (e) { $('fuErr').textContent = '❌ ' + e.message; })
+  }).catch(function (e) { $('fuErr').textContent = '❌ ' + loiTen(e); })
     .then(function () { $('fuBtn').disabled = false; $('fuBtn').textContent = 'Đăng nhập'; });
 };
 $('btnFutaIn').onclick = function () { futaForm(''); };
@@ -1184,8 +1339,8 @@ function autoPlan(prefix) {
       (st.canXem ? ' ' + st.canXem + ' chuyến cần xem.' : '') + (st.loi ? ' ' + st.loi + ' lỗi.' : ''), st.canXem || st.loi ? 'warn' : 'ok');
   }).catch(function (e) {
     if (e.futaLogin) { setFs(null); futaForm(e.message, function () { autoPlan(prefix); }); return; }
-    if (/Sai mã mở khoá/.test(e.message)) { msg('❌ ' + MAY_CHU_CU, 'err'); return; }
-    msg(pre + '❌ ' + e.message, 'err');
+    if (/Sai mã mở khoá/.test(e.message)) { msg('❌ ' + mayChuCu(), 'err'); return; }
+    msg(pre + '❌ ' + loiTen(e), 'err');
   }).then(function () { $('btnAuto').disabled = false; });
 }
 
@@ -1270,7 +1425,7 @@ $('out').addEventListener('click', function (ev) {
   }).catch(function (e) {
     $('btnAuto').disabled = false;
     if (e.futaLogin) { setFs(null); futaForm(e.message, function () { autoPlan(''); }); return; }
-    msg('❌ ' + e.message, 'err');
+    msg('❌ ' + loiTen(e), 'err');
   });
 });
 
@@ -1319,7 +1474,7 @@ function kyPlan(prefix) {
     renderKy();
     const st = res.stats;
     msg(pre + (st.kyDuoc ? st.kyDuoc + ' lệnh ký được' + (prefix ? '.' : ', chưa ký gì.') : 'Không còn lệnh nào ký được lúc này.'), st.chuaDuoc ? 'info' : 'ok');
-  }).catch(function (e) { msg(pre + '❌ ' + e.message, 'err'); })
+  }).catch(function (e) { msg(pre + '❌ ' + loiTen(e), 'err'); })
     .then(function () { $('btnKy').disabled = false; });
 }
 
@@ -1378,7 +1533,7 @@ $('out').addEventListener('click', function (ev) {
       (r.verifyBad.length ? ', ĐỌC LẠI LỆCH ' + r.verifyBad.length : '') + (r.stopped ? ', DỪNG còn ' + r.stopped + ' lệnh chưa ký' : '');
     ky.result = r;
     return kyPlan(line).then(function () { if (KY && KY !== ky) { KY.result = r; if (MODE === 'ky') renderKy(); } });
-  }).catch(function (e) { msg('❌ ' + e.message, 'err'); $('btnKy').disabled = false; });
+  }).catch(function (e) { msg('❌ ' + loiTen(e), 'err'); $('btnKy').disabled = false; });
 });
 
 // ===== TỰ XÁC NHẬN XE VỀ BẾN (gọi veben trong veben.gs): thẻ thứ 3 ở màn 🌙 Tự động, chỉ hiện khi đã mở khoá =====
@@ -1396,7 +1551,7 @@ function vebenCall(extra, bg) {
     ve(res);
     if (res.on && !res.lich) msg('⚠️ Chưa cài lịch nên chưa tự chạy: chạy veben_cai_dat() trong Apps Script', 'err');
     else msg(extra.set === 'on' ? '🟢 Đã bật về bến' : '⚪ Đã tắt về bến', 'ok');
-  }).catch(function (e) { msg('❌ ' + e.message, 'err'); });
+  }).catch(function (e) { msg('❌ ' + loiTen(e), 'err'); });
 }
 const VB_TEN = { xong: 'ĐÃ VỀ BẾN', veben: 'CHỜ XÁC NHẬN', chay: 'ĐANG CHẠY' };
 // Công tắc bật / tắt: ns = 'vb' | 'c2', act = việc khi bấm
@@ -1502,7 +1657,7 @@ function ca2Call(extra, bg) {
         if (!bg) futaForm('Hết phiên đăng nhập. Ca đang bật vẫn chạy trên máy chủ.', function () { ca2Call(extra); });
         return;
       }
-      if (!bg) msg('❌ ' + e.message, 'err');
+      if (!bg) msg('❌ ' + loiTen(e), 'err');
     });
 }
 
@@ -1718,7 +1873,7 @@ function btRun() {
     const empty = res.filter(r => !r.ben.length).map(r => r.tuyen);
     msg(empty.length ? '⚠️ Tuyến ' + empty.join(', ') + ' không có chuyến nào.' : '✅ Đã ghép ' + res.map(r => r.tuyen).join(' + '), empty.length ? 'err' : 'ok');
     if (MODE === 'bt') renderBt();
-  }).catch(function (e) { msg('❌ ' + e.message, 'err'); });
+  }).catch(function (e) { msg('❌ ' + loiTen(e), 'err'); });
 }
 
 // Màu theo đầu xuất phát: xe chạy chuyến đầu ngày ở bến nào thì mang màu bến đó cả ngày (kể cả lúc chạy ở đầu kia)
@@ -1837,7 +1992,7 @@ $('btnXlsx').onclick = function () {
     a.download = name; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
     msg('⬇️ Đã tải ' + name, 'ok');
-  }).catch(function (e) { msg('❌ ' + e.message, 'err'); })
+  }).catch(function (e) { msg('❌ ' + loiTen(e), 'err'); })
     .then(function () { $('btnXlsx').disabled = false; });
 };
 
@@ -1951,7 +2106,7 @@ function gpsFind() {
     GP.pick = new Set(res.trips.filter(t => t.chup && !t.daCo && !t.matGps && !t.dangChup && !isDx(t)).map(t => t.key)); // tick sẵn: mất chuyến chưa có ảnh
     if (!res.trips.length) msg('✅ Không có chuyến mất nào.', 'ok');
     else msg('Đã tick sẵn ' + GP.pick.size + ' chuyến chưa có ảnh, bấm 🛰 Chụp.', 'ok');
-  }).catch(function (e) { if (id === VIEW_ID) msg('❌ ' + e.message, 'err'); })
+  }).catch(function (e) { if (id === VIEW_ID) msg('❌ ' + loiTen(e), 'err'); })
     .then(function () { if (id === VIEW_ID && MODE === 'gps') renderGps(); });
 }
 
@@ -2052,7 +2207,7 @@ $('out').addEventListener('click', function (ev) {
         else { GPS_RUN = null; msg('⚠️ Chụp GPS đã chờ 90 phút chưa xong, mở Google Sheet để kiểm tra.', 'err'); }
       }).catch(function () { if (Date.now() - t0 < 90 * 60000) setTimeout(poll, 15000); else GPS_RUN = null; });
     })();
-  }).catch(function (e) { msg('❌ ' + e.message, 'err'); b.disabled = false; });
+  }).catch(function (e) { msg('❌ ' + loiTen(e), 'err'); b.disabled = false; });
 });
 
 // Tick chọn chuyến GPS (giữ lựa chọn khi lọc / vẽ lại bảng)
@@ -2082,7 +2237,7 @@ function undoList(note, cls) {
     msg(note || '', cls || 'info');
   }).catch(function (e) {
     if (e.futaLogin) { setFs(null); futaForm(e.message, function () { undoList(note, cls); }); return; }
-    msg((note ? note + '\n' : '') + '❌ ' + e.message, 'err');
+    msg((note ? note + '\n' : '') + '❌ ' + loiTen(e), 'err');
   });
 }
 
@@ -2117,7 +2272,7 @@ $('out').addEventListener('click', function (ev) {
   const id = b.dataset.undoView;
   if (UD.view && UD.view.entry.id === id) { UD.view = null; renderUndo(); return; }
   api({ action: 'undo', op: 'view', id: id, ekey: getEkey(), fs: getFs() }, 60000).then(function (v) { UD.view = v; renderUndo(); msg('', ''); })
-    .catch(function (e) { msg('❌ ' + e.message, 'err'); });
+    .catch(function (e) { msg('❌ ' + loiTen(e), 'err'); });
 });
 
 // ↩️ Hoàn tác / ↪️ Làm lại (ở màn Hoàn tác hoặc thanh "Lỡ tay?" ngay sau khi lưu)
@@ -2151,7 +2306,7 @@ function undoRun(id) {
     });
   }).catch(function (e) {
     if (e.futaLogin) { setFs(null); futaForm(e.message, function () { undoRun(id); }); return; }
-    msg('❌ ' + e.message, 'err');
+    msg('❌ ' + loiTen(e), 'err');
   });
 }
 
@@ -2184,6 +2339,7 @@ document.addEventListener('click', function (e) {
 $('btnFresh').onclick = function () {
   if (busy()) return;
   FRESH_UNTIL = Date.now() + 3000; // các lượt gọi trong 3 giây tới bỏ cache (nocache=1)
+  if (MODE === 'cum') { cumMo(true); return; }   // cả cụm: mọi lượt đọc của cụm đều bỏ cache
   if (MODE === 'gps' && LAST_RO === 'btnGps') gpsFind();
   else if (MODE === 'bt') btRun();
   else if (LAST_RO && $(LAST_RO)) $(LAST_RO).click();
@@ -2217,7 +2373,9 @@ function gToken(minLeft) {
 // ===== TÀI KHOẢN: đăng nhập / đăng ký / cập nhật FUTA / đổi mật khẩu =====
 function setMe(me) {
   ME = me || null;
-  $('btnUser').innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-user"/></svg><span>' + esc(!USER_MODE ? (getWho() || 'Vào web') : ME ? ME.name : 'Đăng nhập') + '</span>';
+  const ten = !USER_MODE ? (getWho() || 'Vào web') : ME ? ME.name : 'Đăng nhập';
+  $('btnUser').innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-user"/></svg><span>' + esc(ten) + '</span>';
+  $('btnUser').title = ten;   // tên dài bị cắt "…" thì rê chuột xem đủ
 }
 setMe(null);
 // ===== GIAO DIỆN SÁNG / TỐI (28/11/2026): theme.js đặt lúc mở trang (theo máy nếu chưa chọn), nút trên thanh đầu trang đổi + nhớ =====
@@ -2264,7 +2422,7 @@ function authForm(form, busyText, check, send, done) {
     const v = {}; form.querySelectorAll('input[name]').forEach(function (i) { v[i.name] = i.value.trim(); });
     const showErr = function (e) {
       const el = (e.field && form.querySelector('.fe[data-for="' + e.field + '"]')) || form.querySelector('.auth-err');
-      el.textContent = '❌ ' + e.message;
+      el.textContent = '❌ ' + loiTen(e);
     };
     const bad = check(v); if (bad) { showErr(bad); return; }
     const btn = form.querySelector('button[type=submit]'), label = btn.textContent;
@@ -2296,13 +2454,18 @@ authForm($('fReg'), 'Đang kiểm tra tài khoản FUTA...', function (v) {
   if (!okPass(v.pass)) return { field: 'pass', message: PASS_RULE };
   if (v.pass !== v.pass2) return { field: 'pass2', message: 'Nhập lại mật khẩu không khớp' };
   if (!v.futaUser || !v.futaPass) return { field: 'futa', message: 'Chưa nhập đủ tài khoản và mật khẩu FUTA' };
-  return credThieu(v);
+  if (credTrong(v)) return null;   // 03/12/2026: EBMS + GPS3 không bắt buộc, nhập sau ở 👤 Tài khoản → 🔐 cũng được
+  const thieu = credThieu(v);
+  if (thieu) thieu.message += ', hoặc bỏ trống cả EBMS lẫn GPS3';
+  return thieu;
 }, function (v) {
-  const cred = credTu(v);
+  const cred = credTrong(v) ? null : credTu(v);
   return kdf(v.phone, v.pass).then(function (k) {
-    return ketKhoa(k.key, cred).then(function (ket) {
-      return apiPost({ action: 'register', phone: v.phone, name: v.name, pass: k.auth, futaUser: v.futaUser, futaPass: v.futaPass, v: ket, cred: cred,
-        tk2: getEkey() }, 120000);   // máy chủ USER_MODE = test: đăng ký cần mã mở khoá Điều hành (khoá 2)
+    return (cred ? ketKhoa(k.key, cred) : Promise.resolve('')).then(function (ket) {
+      const q = { action: 'register', phone: v.phone, name: v.name, pass: k.auth, futaUser: v.futaUser, futaPass: v.futaPass,
+        tk2: getEkey() };   // máy chủ USER_MODE = test: đăng ký cần mã mở khoá Điều hành (khoá 2)
+      if (cred) { q.v = ket; q.cred = cred; }
+      return apiPost(q, 120000);
     }).then(function (res) { res._vk = k.key; return res; });
   });
 }, onLogin);
@@ -2491,3 +2654,10 @@ document.addEventListener('visibilitychange', function () {
     if (daThu !== VER_MOI) verTaiLai();
   }
 });
+
+// ===== CÀI NHƯ APP (PWA, 03/12/2026) =====
+// Điện thoại: Chrome ⋮ -> "Cài đặt ứng dụng" / Safari Chia sẻ -> "Thêm vào MH chính". Bộ chạy ngầm sw.js chỉ lo vỏ web
+// (luôn lấy bản mới trên mạng trước, mất mạng mới mở bản đã lưu) — không đụng tới lời gọi Apps Script.
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () { /* trình duyệt chặn: web vẫn chạy như cũ */ }); });
+}
