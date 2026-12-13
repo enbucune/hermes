@@ -106,16 +106,31 @@ function ketMo(k64, v) {
 }
 function getVk() { try { return localStorage.getItem('web_vk') || ''; } catch (e) { return ''; } }
 /** Tài khoản EBMS + GPS3 của người đang đăng nhập (mở két trên máy này). Thiếu -> lỗi e.cred, mở khung 🔐. */
-function getCred() {
+// kind 'g3' (Chụp GPS, 03/12/2026): chỉ cần GPS3 của chính người dùng; bỏ trống = cần cả EBMS + GPS3 (So sánh EBMS)
+function getCred(kind) {
   return ketMo(getVk(), ME && ME.v).catch(function () {
-    const e = new Error(ME && ME.v ? 'Máy này chưa mở được két tài khoản — đăng xuất rồi đăng nhập lại' : 'Chưa có tài khoản EBMS / GPS3 của bạn — nhập ở 👤 Tài khoản, dòng EBMS / GPS3 bấm Thêm');
-    e.cred = 'eb'; showKet(e.message, ME && ME.v ? '' : 'ket');
+    const ten = kind === 'g3' ? 'GPS3' : 'EBMS / GPS3';
+    const e = new Error(ME && ME.v ? 'Máy này chưa mở được két tài khoản — đăng xuất rồi đăng nhập lại' : 'Chưa có tài khoản ' + ten + ' của bạn — nhập ở 👤 Tài khoản, dòng ' + ten + ' bấm Thêm');
+    e.cred = kind || 'eb'; showKet(e.message, ME && ME.v ? '' : (kind || 'ket'));
     throw e;
   });
 }
-function credTu(v) { return { eb: { u: v.ebUser, p: v.ebPass }, g3: { u: v.g3User, p: v.g3Pass } }; }
+// 03/12/2026: két lưu được riêng EBMS hoặc riêng GPS3 (Chụp GPS chỉ cần GPS3). Bên nào nhập thì phải đủ tên + mật khẩu.
+function credTu(v) {
+  const c = {};
+  if (v.ebUser && v.ebPass) c.eb = { u: v.ebUser, p: v.ebPass };
+  if (v.g3User && v.g3Pass) c.g3 = { u: v.g3User, p: v.g3Pass };
+  return c;
+}
 function credTrong(v) { return !v.ebUser && !v.ebPass && !v.g3User && !v.g3Pass; }
-function credThieu(v) { return !v.ebUser || !v.ebPass ? { field: 'cred_eb', message: 'Chưa nhập đủ tài khoản EBMS' } : !v.g3User || !v.g3Pass ? { field: 'cred_g3', message: 'Chưa nhập đủ tài khoản GPS3' } : null; }
+/** can: 'eb' / 'g3' = bên đang đổi bắt buộc phải có; bỏ trống = ít nhất 1 bên. */
+function credThieu(v, can) {
+  const coEb = !!(v.ebUser || v.ebPass), coG3 = !!(v.g3User || v.g3Pass);
+  if ((coEb || can === 'eb') && (!v.ebUser || !v.ebPass)) return { field: 'cred_eb', message: 'Chưa nhập đủ tài khoản EBMS' };
+  if ((coG3 || can === 'g3') && (!v.g3User || !v.g3Pass)) return { field: 'cred_g3', message: 'Chưa nhập đủ tài khoản GPS3' };
+  if (!coEb && !coG3) return { field: 'cred_eb', message: 'Chưa nhập tài khoản EBMS hoặc GPS3' };
+  return null;
+}
 
 // ===== GỌI MÁY CHỦ (tự thử lại khi lỗi kết nối) =====
 // Gọi bằng fetch KHÔNG gửi cookie Google (credentials 'omit'): trình duyệt đăng nhập nhiều tài khoản Google /
@@ -1302,8 +1317,8 @@ $('btnAuto').onclick = function () {
 };
 
 // CHIA CA (24/11/2026): bấm ⚡ Chỉnh lệnh là HỎI CA TRƯỚC (khung "Chỉnh lệnh ca nào?"), chọn xong mới tính.
-// Ca 1 = lệnh mọi chuyến 04:00-13:59; Ca 2 = lệnh có chuyến 14:00-02:00 hôm sau; "Cả ngày" = cả 2 ca.
-// Xếp theo CẢ LỆNH, máy chủ lọc (auto_caLoc_ trong edit.gs). AU_CA giữ ca vừa chọn cho lượt tính lại sau khi lưu.
+// Ca 1 = mọi CHUYẾN lịch 04:00-13:59 (kể cả trong lệnh có chuyến chiều); Ca 2 = lệnh có chuyến 14:00-02:00 hôm sau; "Cả ngày" = cả 2 ca.
+// Ca 2 xếp theo CẢ LỆNH. Máy chủ lọc (auto_caLoc_ trong edit.gs). AU_CA giữ ca vừa chọn cho lượt tính lại sau khi lưu.
 const AU_CA_TEN = { '1': 'ca 1 (04:00–13:59)', '2': 'ca 2 (14:00–02:00)' };
 let AU_CA = '';
 function auHoiCa() {
@@ -1584,7 +1599,7 @@ $('out').addEventListener('click', function (ev) {
 });
 
 // ===== CA 2 TỰ ĐỘNG (gọi ca2 trong ca2.gs) — MỤC RIÊNG, không chung nhóm nút Sửa lệnh =====
-// ☀️ Ca 1 (14:00): về bến + edit LỆNH CA 1 (mọi chuyến lịch 04:00-13:59) 1 lần, không ký. 🌙 Ca 2 từ 14:00 chỉnh xe đã về (10 phút/lần), ký từ 22:00: lệnh ca 1 không đỏ thì ký luôn, đỏ mới edit.
+// ☀️ Ca 1 (14:00): về bến + edit LỆNH CA 1 (mọi chuyến lịch 04:00-13:59) 1 lần, không ký. 🌙 Ca 2 từ 14:00 chỉnh xe đã về (10 phút/lần) + lệnh ca 1 có chuyến về từ 14:00 (edit hết lệnh, cả về bến), ký từ 22:00: lệnh ca 1 về trước 14:00 không đỏ thì ký luôn.
 // Bật ca 1 / ca 2 = bật luôn 🅿️ tự xác nhận về bến (1 giờ/lần). Máy chủ quét: từ 22:00 mỗi 20 phút, từ 23:00 mỗi 10 phút, từ 23:30 mỗi 5 phút, từ 23:50 canh mỗi phút.
 // Mỗi lượt: xác nhận về bến -> XE NÀO VỀ HẾT thì edit lệnh ca 2 (+ lệnh ca 1 bị đỏ) rồi ký; xe đang chạy để yên. Ký hết thì tự tắt.
 const C2_NHOM = [['tre', 'c2-tre'], ['chay', 'c2-chay'], ['chua_chay', 'c2-chua'], ['veben', 'c2-veben'], ['xong', 'c2-xong'], ['seky', 'c2-xong'], ['loi', 'c2-loi'], ['ky', 'c2-ky']];
@@ -1765,7 +1780,7 @@ function renderCa2() {
     '<li>Chạy trên máy chủ bằng FUTA <b>' + esc(C2.futa || '') + '</b>, đóng web vẫn chạy. Máy chủ không lưu mật khẩu.</li>' +
     '<li>Tuyến bạn bật thì chỉ tài khoản này tắt được.</li>' +
     '<li>Trong lúc bật: mỗi 1 giờ tự xác nhận về bến.</li>' +
-    '<li><b>Ca 1:</b> ' + esc(c1.gio) + ' về bến rồi chỉnh các lệnh có mọi chuyến trước ' + esc(c1.gio) + '. Không ký, chạy 1 lần rồi tự tắt.</li>' +
+    '<li><b>Ca 1:</b> ' + esc(c1.gio) + ' về bến rồi chỉnh luôn các chuyến đã chạy có lịch trước ' + esc(c1.gio) + ', kể cả lệnh còn chuyến chiều. Không ký, chạy 1 lần rồi tự tắt. Chuyến ca 1 về từ ' + esc(c1.gio) + ' thì Ca 2 chỉnh.</li>' +
     '<li><b>Ca 2:</b> từ 14:00, mỗi 10 phút: xe nào đã về bến và hết chuyến thì chỉnh lệnh ca 2 của xe đó ngay, chưa ký.</li>' +
     '<li><b>Ca 2 từ 22:00:</b> ký xe đã về hết (sau về bến chuyến cuối ≥ 10 phút), còn sai thì chỉnh lại trước khi ký. Lệnh ca 1 không đỏ thì ký luôn, đỏ mới chỉnh.</li>' +
     '<li><b>Từ 23:50:</b> xe chưa về thì chỉnh trước, canh mỗi phút, về là ký ngay (muộn nhất 02:00).</li>' +
@@ -2187,9 +2202,14 @@ $('out').addEventListener('click', function (ev) {
   // Không hỏi lại: chỉ chụp ảnh + ghi link, danh sách tick đã hiện ngay trên màn
   b.disabled = true; msg('Đang gửi lệnh chụp ' + picked.length + ' chuyến...'); askNotify();
   const g = GP;
-  gToken(40).then(function (gtok) {
-    return apiPost({ action: 'gps', gtok: gtok, routes: JSON.stringify(routes), routeId: routes[0].id, label: routes.map(r => r.code).join('+'),
-                     date: g.iso, keys: picked.map(t => t.key).join('\n') }, 180000);
+  // 03/12/2026 (bật tài khoản): phải có GPS3 của chính mình, máy chủ đăng nhập thử đúng mới gửi chụp (chụp vẫn chạy GitHub như cũ)
+  (USER_MODE ? getCred('g3') : Promise.resolve(null)).then(function (cred) {
+    return gToken(40).then(function (gtok) {
+      const q = { action: 'gps', gtok: gtok, routes: JSON.stringify(routes), routeId: routes[0].id, label: routes.map(r => r.code).join('+'),
+                  date: g.iso, keys: picked.map(t => t.key).join('\n') };
+      if (cred) q.cred = cred;
+      return apiPost(q, 180000);
+    });
   }).then(function (res) {
     if (!res.started) { msg('⚠️ Không có chuyến nào để chụp (danh sách vừa đổi, bấm 🔄 Lấy mới).', 'err'); b.disabled = false; return; }
     g.sent = { n: res.nChup, codes: gpsCodes(routes), routes: routes, picked: picked };
@@ -2207,7 +2227,7 @@ $('out').addEventListener('click', function (ev) {
         else { GPS_RUN = null; msg('⚠️ Chụp GPS đã chờ 90 phút chưa xong, mở Google Sheet để kiểm tra.', 'err'); }
       }).catch(function () { if (Date.now() - t0 < 90 * 60000) setTimeout(poll, 15000); else GPS_RUN = null; });
     })();
-  }).catch(function (e) { msg('❌ ' + loiTen(e), 'err'); b.disabled = false; });
+  }).catch(function (e) { msg(e.cred ? '🔐 ' + e.message + ', xong bấm Chụp lại.' : '❌ ' + loiTen(e), 'err'); b.disabled = false; });
 });
 
 // Tick chọn chuyến GPS (giữ lựa chọn khi lọc / vẽ lại bảng)
@@ -2407,7 +2427,8 @@ function showAuth(tab) {
   if (f) setTimeout(function () { f.focus(); }, 50);
 }
 // ===== TÀI KHOẢN ĐÃ LƯU (03/12/2026): FUTA / EBMS / GPS3 đã có thì hiện "✅ Đã có" + nút Thay đổi, bấm mới mở ô nhập =====
-// EBMS + GPS3 nằm chung 1 két: đổi riêng 1 bên thì bên kia lấy lại từ két đang lưu (KET_CU), máy chủ vẫn đăng nhập thử cả hai rồi mới cất.
+// EBMS + GPS3 nằm chung 1 két: đổi riêng 1 bên thì bên kia lấy lại từ két đang lưu (KET_CU), máy chủ đăng nhập thử bên nào có rồi mới cất.
+// Két có thể chỉ có GPS3 (03/12/2026: Chụp GPS chỉ cần GPS3), So sánh EBMS vẫn cần đủ cả hai.
 let KET_CU = null, KET_TT = 'chua', KET_P = Promise.resolve();   // KET_TT: cho (đang mở két) / co / chua (chưa lưu) / khong (máy này chưa mở được)
 function accTk() {
   const dong = function (ten, u, ghi, nut) {
@@ -2419,7 +2440,7 @@ function accTk() {
   const ket = function (k, ten) {
     if (KET_TT === 'co') return dong(ten, c[k] && c[k].u, 'Chưa có', ['' + k, c[k] && c[k].u ? 'Thay đổi' : 'Thêm']);
     if (KET_TT === 'cho') return dong(ten, '', 'Đang mở két…', null);
-    if (KET_TT === 'chua') return dong(ten, '', 'Chưa có', ['ket', 'Thêm']);
+    if (KET_TT === 'chua') return dong(ten, '', 'Chưa có', ['' + k, 'Thêm']);
     return dong(ten, '', vk ? 'Đã lưu nhưng máy này chưa mở được' : 'Đã lưu · đăng xuất rồi đăng nhập lại để mở', vk ? ['ket', 'Nhập lại'] : null);
   };
   $('accTk').innerHTML = dong('FUTA', ME && ME.futa, 'Chưa có', ['futa', ME && ME.futa ? 'Thay đổi' : 'Thêm']) +
@@ -2434,11 +2455,12 @@ function accDoi(k) {
   f.reset(); f.querySelectorAll('.fe, .auth-err').forEach(function (el) { el.textContent = ''; el.classList.remove('ok'); });
   if (futa) f.elements.futaUser.value = ME.futa || '';
   else {
-    if ((k === 'eb' || k === 'g3') && !KET_CU) k = 'ket';   // chưa mở được két: nhập cả hai
+    if ((k === 'eb' || k === 'g3') && !KET_CU && KET_TT !== 'chua') k = 'ket';   // có két mà máy này chưa mở được: nhập lại cả hai
     f.dataset.nhom = k;
     f.querySelectorAll('[data-nhom]').forEach(function (g) { g.hidden = k !== 'ket' && g.dataset.nhom !== k; });
-    $('ketT').textContent = k === 'eb' ? '🔐 Đổi tài khoản EBMS' : k === 'g3' ? '🔐 Đổi tài khoản GPS3' : '🔐 Nhập EBMS + GPS3';
-    $('ketLuu').textContent = k === 'eb' ? 'Lưu EBMS' : k === 'g3' ? 'Lưu GPS3' : 'Lưu EBMS + GPS3';
+    const moi = !(KET_CU && KET_CU[k] && KET_CU[k].u);
+    $('ketT').textContent = k === 'eb' ? (moi ? '🔐 Thêm tài khoản EBMS' : '🔐 Đổi tài khoản EBMS') : k === 'g3' ? (moi ? '🔐 Thêm tài khoản GPS3' : '🔐 Đổi tài khoản GPS3') : '🔐 Nhập EBMS / GPS3';
+    $('ketLuu').textContent = k === 'eb' ? 'Lưu EBMS' : k === 'g3' ? 'Lưu GPS3' : 'Lưu';
     if (KET_CU) { f.elements.ebUser.value = (KET_CU.eb && KET_CU.eb.u) || ''; f.elements.g3User.value = (KET_CU.g3 && KET_CU.g3.u) || ''; }
   }
   setTimeout(function () {
@@ -2453,8 +2475,8 @@ function accXong(text) {   // lưu xong: gập ô nhập, vẽ lại 3 dòng, b�
 /** Đổi riêng EBMS hoặc GPS3: bên không đổi lấy từ két đang lưu. */
 function ketGop(v) {
   const n = $('fKet').dataset.nhom, c = KET_CU;
-  if (n === 'eb' && c && c.g3) return Object.assign({}, v, { g3User: c.g3.u, g3Pass: c.g3.p });
-  if (n === 'g3' && c && c.eb) return Object.assign({}, v, { ebUser: c.eb.u, ebPass: c.eb.p });
+  if (n === 'eb') return Object.assign({}, v, c && c.g3 ? { g3User: c.g3.u, g3Pass: c.g3.p } : { g3User: '', g3Pass: '' });
+  if (n === 'g3') return Object.assign({}, v, c && c.eb ? { ebUser: c.eb.u, ebPass: c.eb.p } : { ebUser: '', ebPass: '' });
   return v;
 }
 $('accTk').addEventListener('click', function (ev) { const b = ev.target.closest('[data-doi]'); if (b) accDoi(b.dataset.doi); });
@@ -2533,13 +2555,17 @@ authForm($('fReg'), 'Đang kiểm tra tài khoản FUTA...', function (v) {
 }, onLogin);
 
 // 🔐 Cập nhật tài khoản EBMS + GPS3 (đổi mật khẩu EBMS / GPS3, hoặc máy chủ báo sai): thử đăng nhập rồi mới cất két
-authForm($('fKet'), 'Đang thử đăng nhập EBMS + GPS3...', function (v) { return credThieu(ketGop(v)); }, function (v) {
+authForm($('fKet'), 'Đang thử đăng nhập...', function (v) {
+  const n = $('fKet').dataset.nhom;
+  return credThieu(ketGop(v), n === 'eb' || n === 'g3' ? n : '');
+}, function (v) {
   if (!getVk()) return Promise.reject(new Error('Máy này chưa có chìa két — đăng xuất rồi đăng nhập lại'));
   const cred = credTu(ketGop(v));
   return ketKhoa(getVk(), cred).then(function (ket) { return apiPost({ action: 'ket', v: ket, cred: cred }, 90000); });
 }, function (res) {
   const n = $('fKet').dataset.nhom;
-  setMe(res.user); accXong('✅ Đã lưu tài khoản ' + (n === 'eb' ? 'EBMS' : n === 'g3' ? 'GPS3' : 'EBMS + GPS3') + ' (đã khoá bằng mật khẩu web của bạn)');
+  const c = (res.luu || []).map(function (k) { return k === 'eb' ? 'EBMS' : 'GPS3'; }).join(' + ');
+  setMe(res.user); accXong('✅ Đã lưu tài khoản ' + (n === 'eb' ? 'EBMS' : n === 'g3' ? 'GPS3' : c || 'EBMS / GPS3') + ' (đã khoá bằng mật khẩu web của bạn)');
 });
 
 authForm($('fFuta'), 'Đang kiểm tra tài khoản FUTA...', function (v) {
