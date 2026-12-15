@@ -1317,8 +1317,8 @@ $('btnAuto').onclick = function () {
 };
 
 // CHIA CA (24/11/2026): bấm ⚡ Chỉnh lệnh là HỎI CA TRƯỚC (khung "Chỉnh lệnh ca nào?"), chọn xong mới tính.
-// Ca 1 = mọi CHUYẾN lịch 04:00-13:59 (kể cả trong lệnh có chuyến chiều); Ca 2 = lệnh có chuyến 14:00-02:00 hôm sau; "Cả ngày" = cả 2 ca.
-// Ca 2 xếp theo CẢ LỆNH. Máy chủ lọc (auto_caLoc_ trong edit.gs). AU_CA giữ ca vừa chọn cho lượt tính lại sau khi lưu.
+// Ca 1 = mọi CHUYẾN lịch 04:00-13:59 (kể cả trong lệnh có chuyến chiều); Ca 2 = mọi CHUYẾN lịch 14:00-02:00 hôm sau; "Cả ngày" = cả 2 ca.
+// Ca 2 lọc theo CHUYẾN (16/12/2026, không còn cả lệnh). Máy chủ lọc (auto_caLoc_ trong edit.gs). AU_CA giữ ca vừa chọn cho lượt tính lại sau khi lưu.
 const AU_CA_TEN = { '1': 'ca 1 (04:00–13:59)', '2': 'ca 2 (14:00–02:00)' };
 let AU_CA = '';
 function auHoiCa() {
@@ -1599,9 +1599,11 @@ $('out').addEventListener('click', function (ev) {
 });
 
 // ===== CA 2 TỰ ĐỘNG (gọi ca2 trong ca2.gs) — MỤC RIÊNG, không chung nhóm nút Sửa lệnh =====
-// ☀️ Ca 1 (14:00): về bến + edit LỆNH CA 1 (mọi chuyến lịch 04:00-13:59) 1 lần, không ký. 🌙 Ca 2 từ 14:00 chỉnh xe đã về (10 phút/lần) + lệnh ca 1 có chuyến về từ 14:00 (edit hết lệnh, cả về bến), từ 22:00 CHỈ CA 2 KÝ (ký cả lệnh ca 1, Ca 1 không bao giờ ký): mọi lệnh phải đúng luật hết mới ký, còn sai thì chỉnh rồi ký (15/12/2026).
+// NGUYÊN TẮC CỨNG (16/12/2026): ☀️ Ca 1 (14:00 + mỗi 30 phút xem lại xe chưa về) edit HẾT chuyến lịch tới 13:59, KHÔNG BAO GIỜ KÝ.
+// 🌙 Ca 2 chỉ edit CHUYẾN lịch 14:00-02:00 (từ 14:00 xe đã về hết, 10 phút/lần); lệnh ĐỎ thì từ 22:00 edit cả lệnh. Từ 22:00 CHỈ CA 2 KÝ:
+// mọi lệnh (cả lệnh ca 1) của xe ĐÃ VỀ HẾT, xe về trước ký trước, về sau cùng ký sau cùng.
 // Bật ca 1 / ca 2 = bật luôn 🅿️ tự xác nhận về bến (1 giờ/lần). Máy chủ quét: từ 22:00 mỗi 20 phút, từ 23:00 mỗi 10 phút, từ 23:30 mỗi 5 phút, từ 23:50 canh mỗi phút.
-// Mỗi lượt: xác nhận về bến -> XE NÀO VỀ HẾT thì edit lệnh ca 2 (+ lệnh ca 1 bị đỏ) rồi ký; xe đang chạy để yên. Ký hết thì tự tắt.
+// Mỗi lượt: xác nhận về bến -> XE NÀO VỀ HẾT thì edit chuyến ca 2 (+ lệnh bị đỏ: cả lệnh) rồi ký; xe đang chạy để yên. Ký hết thì tự tắt.
 const C2_NHOM = [['tre', 'c2-tre'], ['chay', 'c2-chay'], ['chua_chay', 'c2-chua'], ['veben', 'c2-veben'], ['xong', 'c2-xong'], ['seky', 'c2-xong'], ['loi', 'c2-loi'], ['ky', 'c2-ky']];
 const C2_TEN = { seky: 'SẼ KÝ (xem thử)', loi: 'ĐÃ VỀ BẾN, chưa ký được' };
 let C2_TIMER = null, C2_MOC = null;   // C2_MOC: giờ quét đang sửa dở (màn tự cập nhật không làm mất)
@@ -1780,10 +1782,10 @@ function renderCa2() {
     '<li>Chạy trên máy chủ bằng FUTA <b>' + esc(C2.futa || '') + '</b>, đóng web vẫn chạy. Máy chủ không lưu mật khẩu.</li>' +
     '<li>Tuyến bạn bật thì chỉ tài khoản này tắt được.</li>' +
     '<li>Trong lúc bật: mỗi 1 giờ tự xác nhận về bến.</li>' +
-    '<li><b>Ca 1:</b> ' + esc(c1.gio) + ' về bến rồi chỉnh luôn các chuyến đã chạy có lịch trước ' + esc(c1.gio) + ', kể cả lệnh còn chuyến chiều. Không ký. Chuyến chưa về thì cứ 10 phút xem lại, về là chỉnh (muộn nhất 22:00), hết chuyến chờ thì tự tắt. Chuyến ca 1 về từ ' + esc(c1.gio) + ' thì Ca 2 chỉnh.</li>' +
-    '<li><b>Ca 2:</b> từ 14:00, mỗi 10 phút: xe nào đã về bến và hết chuyến thì chỉnh lệnh ca 2 của xe đó ngay, chưa ký.</li>' +
-    '<li><b>Ca 2 từ 22:00:</b> ký xe đã về hết (sau về bến chuyến cuối ≥ 10 phút), còn sai thì chỉnh lại trước khi ký. Ca 2 ký cả lệnh ca 1 (Ca 1 không bao giờ ký); lệnh nào còn sai luật thì chỉnh xong mới ký.</li>' +
-    '<li><b>Từ 23:50:</b> xe chưa về thì chỉnh trước, canh mỗi phút, về là ký ngay (muộn nhất 02:00).</li>' +
+    '<li><b>Ca 1:</b> ' + esc(c1.gio) + ' về bến rồi chỉnh luôn các chuyến đã chạy có lịch trước ' + esc(c1.gio) + ', kể cả lệnh còn chuyến chiều. Không bao giờ ký. Xe chưa về thì cứ 30 phút xem lại, về là chỉnh (muộn nhất 22:00), hết chuyến chờ thì tự tắt.</li>' +
+    '<li><b>Ca 2:</b> chỉ chỉnh chuyến lịch 14:00–02:00 (kể cả chuyến chiều trong lệnh sáng). Từ 14:00, mỗi 10 phút: xe nào đã về bến và hết chuyến thì chỉnh ngay, chưa ký.</li>' +
+    '<li><b>Ca 2 từ 22:00:</b> ký mọi lệnh (cả lệnh ca 1) của xe đã về hết (sau về bến chuyến cuối ≥ 10 phút), xe về trước ký trước, về sau cùng ký sau cùng. Xe chưa về hết thì chưa ký. Lệnh bị đỏ thì chỉnh cả lệnh rồi mới ký.</li>' +
+    '<li><b>Từ 23:50:</b> xe chưa về thì chỉnh trước, canh mỗi phút, về hết là ký ngay (muộn nhất 02:00).</li>' +
     '<li>Xe đang chạy, chưa chạy, lệnh không có xe đi, chuyến Mất Chuyến: bỏ qua. Chuyến đã xác nhận không về bến: không chờ về bến. Không đẩy lệnh.</li>' +
     '<li>Ký hết thì tự tắt. Chỉnh lệnh có Hoàn tác, ký thì không gỡ được.</li></ul></details>';
   setOut(out);
