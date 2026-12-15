@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <!-- BẢO MẬT (bản 44): chỉ cho chạy mã từ chính web + Apps Script + cdnjs (ExcelJS) + Google đăng nhập. Thêm nguồn mới thì sửa ở đây. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://script.google.com https://script.googleusercontent.com https://cdnjs.cloudflare.com https://accounts.google.com; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://www.googleapis.com https://accounts.google.com https://oauth2.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; frame-src https://accounts.google.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://script.google.com https://script.googleusercontent.com https://cdnjs.cloudflare.com https://accounts.google.com; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://www.googleapis.com https://accounts.google.com https://oauth2.googleapis.com https://gps3.binhanh.vn; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; frame-src https://accounts.google.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Check edit cụm 9</title>
 <!-- CÀI NHƯ APP (PWA, 03/12/2026): manifest + icon + màu thanh trạng thái (theme.js đổi theo sáng / tối). Bộ chạy ngầm: sw.js -->
 <link rel="manifest" href="manifest.webmanifest">
@@ -99,6 +99,7 @@
     <label class="nd" id="ndBox" hidden>Người đo cồn <input type="text" id="nguoiDo" value="Nguyễn Hoài Nam"></label>
     <label class="check"><input type="checkbox" id="onlyWarn"> Chỉ dòng cần xem</label>
     <a id="btnQ" class="btn-q" target="_blank" rel="noopener" hidden title="Hướng dẫn màn này" aria-label="Hướng dẫn màn này"><svg class="ic" aria-hidden="true"><use href="#i-help"/></svg></a>
+    <button type="button" class="btn-soft" id="btnG3" hidden title="Tài khoản Bình Anh (GPS3) lưu trên máy này: So sánh EBMS tự hỏi GPS3 từ máy này">🛰 Bình Anh</button>
     <button type="button" class="btn-soft" id="btnEbFull" hidden title="So sánh EBMS: đổi giữa bảng gọn (lịch chạy, đầu bến, giờ đi, giờ đến) và bảng đủ cột">📋 Chi tiết</button>
     <div class="tb-right">
       <span class="data-at" id="dataAt"></span>
@@ -146,6 +147,17 @@
       <div class="auth-err" id="fuErr"></div>
       <button type="submit" class="act act-main" id="fuBtn">Đăng nhập</button>
       <small class="box-note">Web không lưu mật khẩu. Đăng nhập giữ tới khi bạn đăng xuất.</small>
+    </form>
+
+    <!-- TÀI KHOẢN BÌNH ANH (GPS3) CỦA MÁY NÀY (16/12/2026, app.js: g3Form) -->
+    <form id="fG3" data-box="g3" hidden autocomplete="on">
+      <div class="auth-logo">🛰 <b>Tài khoản Bình Anh (GPS3)</b></div>
+      <small class="box-note">Bình Anh chặn máy chủ ở nước ngoài, nên So sánh EBMS hỏi GPS3 ngay từ máy này. Tài khoản chỉ lưu trên trình duyệt của máy này, không gửi lên máy chủ web.</small>
+      <div class="field"><label for="g3User">Tài khoản Bình Anh</label><input type="text" id="g3User" autocomplete="username" spellcheck="false"></div>
+      <div class="field"><label for="g3Pass">Mật khẩu Bình Anh</label><input type="password" id="g3Pass" autocomplete="current-password"></div>
+      <div class="auth-err" id="g3Err"></div>
+      <button type="submit" class="act act-main" id="g3Btn">Lưu trên máy này</button>
+      <button type="button" class="btn-soft" id="g3Xoa" hidden>Xoá tài khoản khỏi máy này</button>
     </form>
 
     <!-- CHỌN TUYẾN KHI BẬT CA 1 / CA 2 / VỀ BẾN (app.js: caHoi), tối đa 3 tuyến -->
@@ -254,7 +266,7 @@
 </div>
 
 <script src="icons.js?v=1"></script>
-<script src="app.js?v=84"></script>
+<script src="app.js?v=85"></script>
 <script src="lapbt.js?v=48"></script>
 </body>
 </html>

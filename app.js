@@ -787,14 +787,147 @@ function catOf(loai) {
   return '';
 }
 
+function ebMsg(res) {
+  const nLech = res.results.filter(r => catOf(r.loai) !== 'ok').length;
+  // GPS đọc lỗi / chưa cấu hình / đang hỏi cũng báo vàng: cột GPS đang thiếu
+  const goiY = res.gps && !g3Tk() && /lỗi|không vào được/i.test(res.gps) ? ' — bấm 🛰 Bình Anh để hỏi GPS3 từ máy này' : '';
+  msg('PC ' + res.pcCount + ' · EBMS ' + res.ebmsCount + (res.gps ? ' · 🛰 ' + res.gps + goiY : ''), nLech || /lỗi|chưa cấu hình|không vào được|đang hỏi/i.test(res.gps || '') ? 'warn' : 'ok');
+}
 $('btnEbms').onclick = function () {
-  moXem('ebms', 'ebms', 'Đang so sánh EBMS (có thể mất 20-40 giây)...', function (res) {
+  moXem('ebms', 'ebms', 'Đang so sánh EBMS (có thể mất 20-40 giây)...', function (res, s) {
     if (!res.results) throw new Error('Server chưa có action "ebms". Thêm dòng router vào Web.gs, dán Ebms.gs, rồi Deploy lại BẢN MỚI.');
-    const nLech = res.results.filter(r => catOf(r.loai) !== 'ok').length;
-    // GPS đọc lỗi / chưa cấu hình cũng báo vàng: cột GPS đang thiếu
-    msg('PC ' + res.pcCount + ' · EBMS ' + res.ebmsCount + (res.gps ? ' · 🛰 ' + res.gps : ''), nLech || /lỗi|chưa cấu hình/i.test(res.gps || '') ? 'warn' : 'ok');
+    ebMsg(res);
     renderEbms();
-  }, null, 180000);
+    if (res.g3) g3Them(res, s);
+  }, g3Tk() ? { g3tb: 1 } : null, 180000);
+};
+
+// ===== GPS3 HỎI TỪ MÁY NÀY (16/12/2026, anh chọn "cách b") =====
+// Bình Anh chặn mọi máy ở nước ngoài (máy chủ Google, GitHub) từ khoảng 14/12/2026. Máy ở Việt Nam vào được, và API GPS3 cho web gọi thẳng.
+// Máy nào lưu tài khoản Bình Anh (localStorage 'g3tk', KHÔNG gửi lên máy chủ web) thì So sánh EBMS gửi g3tb=1:
+//   máy chủ so CityBus – EBMS như cũ rồi trả res.g3 = {ngay, xe: {biển: {id, companyId} | 0 | null}} (null = chưa biết mã xe GPS3)
+//   -> web đăng nhập GPS3, tra mã xe còn thiếu (danh sách xe), lấy ra/vào trạm + dừng đỗ từng xe, gửi lên 'ebmsgps' để máy chủ tính như cũ.
+// Máy chưa lưu tài khoản: như cũ (máy chủ tự hỏi GPS3; đang bị chặn thì dòng 🛰 báo).
+const G3_API = 'https://gps3.binhanh.vn/api/v1';
+let G3_TOK = null;   // { t: token, at: lúc lấy } — chỉ giữ trong trang, 45 phút
+function g3Tk() { try { const x = JSON.parse(localStorage.getItem('g3tk') || 'null'); return x && x.u && x.p ? x : null; } catch (e) { return null; } }
+function g3Post(duong, body, tok) {
+  const h = { 'Content-Type': 'application/json' };
+  if (tok) h.Authorization = 'Bearer ' + tok;
+  return fetch(G3_API + duong, { method: 'POST', headers: h, body: JSON.stringify(body), credentials: 'omit', cache: 'no-store' });
+}
+function g3Login(force) {
+  if (!force && G3_TOK && Date.now() - G3_TOK.at < 45 * 60000) return Promise.resolve(G3_TOK.t);
+  const tk = g3Tk();
+  if (!tk) return Promise.reject(new Error('máy này chưa lưu tài khoản Bình Anh'));
+  return g3Post('/authentication/login', { UserName: tk.u, Password: tk.p, IPClient: '127.0.0.1', AppType: 0, ClientType: 1 })
+    .then(function (r) { return r.json(); }).then(function (j) {
+      const d = j && j.data;
+      if (!d || d['0'] !== 1 || !d['9']) { const e = new Error('sai tài khoản hoặc mật khẩu Bình Anh'); e.g3mk = true; throw e; }
+      G3_TOK = { t: d['9'], at: Date.now() };
+      return d['9'];
+    });
+}
+function g3Goi(duong, body) {   // có token; GPS3 báo hết hạn (401) thì đăng nhập lại 1 lần
+  return g3Login(false).then(function (t) { return g3Post(duong, body, t); })
+    .then(function (r) { return r.status !== 401 ? r : g3Login(true).then(function (t) { return g3Post(duong, body, t); }); });
+}
+const g3Bien = x => String(x || '').toUpperCase().replace(/[^0-9A-Z]/g, '');   // giống ebms_plate_ (Ebms.gs)
+function g3DsXe() {   // danh sách xe GPS3 rút gọn (~1.400 xe), cách đọc giống gps3_ids_ (Ebms.gs)
+  return g3Goi('/vehicleonline/list', { getObd2: false }).then(function (r) { return r.json(); }).then(function (j) {
+    const veh = [];
+    (function walk(x) {
+      if (Array.isArray(x)) x.forEach(walk);
+      else if (x && typeof x === 'object') {
+        if (x.id != null && ('vehiclePlate' in x || 'privateCode' in x))
+          veh.push({ id: x.id, companyId: x.companyId == null ? null : x.companyId, privateCode: x.privateCode || '', vehiclePlate: x.vehiclePlate || '' });
+        Object.keys(x).forEach(function (k) { if (x[k] && typeof x[k] === 'object') walk(x[k]); });
+      }
+    })(j);
+    return veh;
+  });
+}
+function g3TimXe(veh, bien) {   // đúng thứ tự tìm của gps3_ids_: mã riêng -> đúng biển số -> biển số bắt đầu bằng
+  const k = g3Bien(bien);
+  return veh.find(v => g3Bien(v.privateCode) === k) || veh.find(v => g3Bien(v.vehiclePlate) === k) ||
+         veh.find(v => g3Bien(v.vehiclePlate).indexOf(k) === 0) || null;
+}
+function g3Hoi(g3) {   // -> { items: {biển: {io, stop, loi} | null}, veh: danh sách xe (chỉ khi phải tra) }
+  const xe = g3.xe || {}, bien = Object.keys(xe);
+  return g3Login(false).then(function () { return bien.some(b => xe[b] === null) ? g3DsXe() : null; }).then(function (veh) {
+    const ids = {}, items = {};
+    bien.forEach(function (b) {
+      items[b] = null;
+      if (xe[b]) ids[b] = xe[b];
+      else if (xe[b] === null && veh) { const v = g3TimXe(veh, b); if (v) ids[b] = { id: v.id, companyId: v.companyId }; }
+    });
+    const bc = function (duong, v) {   // 1 báo cáo của 1 xe trong ngày; null = đọc lỗi, [] = không có dữ liệu
+      const body = { pageIndex: 0, pageSize: 1000, fromDate: g3.ngay + 'T00:00:00', toDate: g3.ngay + 'T23:59:59', vehicleIds: [v.id], vehicleId: v.id, languageId: 1 };
+      if (v.companyId != null) body.companyId = v.companyId;
+      return g3Goi(duong, body).then(function (r) { return r.status >= 400 ? null : r.text(); }).then(function (t) {
+        if (t == null) return null;
+        if (!t) return [];
+        const d = JSON.parse(t).data;
+        return Array.isArray(d) ? d : (d && d.items) || [];
+      }).catch(function () { return null; });
+    };
+    return Promise.all(Object.keys(ids).map(function (b) {
+      return Promise.all([bc('/stationsinout/page', ids[b]), bc('/stop-report/page', ids[b])]).then(function (a) {
+        // chỉ gửi các trường máy chủ dùng (gps3_stays_ / gps3_stops_) cho nhẹ
+        items[b] = { io: (a[0] || []).map(x => ({ landMarkName: x.landMarkName, timeInStation: x.timeInStation, timeOutStation: x.timeOutStation })),
+                     stop: (a[1] || []).map(x => ({ coordinate: x.coordinate, startLatitude: x.startLatitude, startLongitude: x.startLongitude, startTime: x.startTime, endTime: x.endTime })),
+                     loi: !a[0] || !a[1] };
+      });
+    })).then(function () { return { items: items, veh: veh }; });
+  });
+}
+function g3Loi(e) { return e && e.g3mk ? e.message : e && e.name === 'TypeError' ? 'không vào được GPS3 (mạng hoặc Bình Anh lỗi)' : loiTen(e); }
+function g3Them(res, s) {   // đã vẽ bảng EBMS; giờ hỏi GPS3 từ máy này rồi vẽ lại có cột GPS
+  if (res._g3) return;   // kết quả này đang / đã hỏi (bấm lại trong 2 phút dùng lại kết quả cũ)
+  res._g3 = 1;
+  const g3 = res.g3, xong = function () { delete res.g3; if (EB === res && MODE === 'ebms') { ebMsg(res); renderEbms(); } };
+  g3Hoi(g3).then(function (k) {
+    const body = { action: 'ebmsgps', routeId: s.id, label: s.code, date: g3.ngay, results: res.results, items: k.items };
+    if (k.veh) body.veh = k.veh;
+    return apiPost(body, 120000);
+  }).then(function (r2) {
+    if (!r2.results) throw new Error(MAY_CHU_CU);
+    res.results = r2.results; res.gps = r2.gps; xong();
+  }).catch(function (e) {
+    res.results.forEach(function (r) { delete r.hoiGps; });
+    res.gps = 'GPS3 từ máy này lỗi: ' + g3Loi(e) + ' — vẫn so CityBus với EBMS';
+    if (e && e.g3mk) G3_TOK = null;
+    xong();
+  });
+}
+function g3Form() {
+  const tk = g3Tk();
+  $('g3User').value = tk ? tk.u : ''; $('g3Pass').value = ''; $('g3Err').textContent = '';
+  $('g3Pass').placeholder = tk ? '(đã lưu — nhập để đổi)' : '';
+  $('g3Xoa').hidden = !tk;
+  openBox('g3');
+  setTimeout(function () { ($('g3User').value ? $('g3Pass') : $('g3User')).focus(); }, 50);
+}
+$('btnG3').onclick = g3Form;
+$('fG3').onsubmit = function (ev) {
+  ev.preventDefault();
+  const u = $('g3User').value.trim(), cu = g3Tk(), pw = $('g3Pass').value || (cu && cu.u === u ? cu.p : '');
+  if (!u || !pw) { $('g3Err').textContent = '❌ Nhập đủ tài khoản và mật khẩu Bình Anh'; return; }
+  $('g3Err').textContent = ''; $('g3Btn').disabled = true; $('g3Btn').textContent = 'Đang thử đăng nhập Bình Anh...';
+  const truoc = localStorage.getItem('g3tk');
+  localStorage.setItem('g3tk', JSON.stringify({ u: u, p: pw })); G3_TOK = null;
+  g3Login(true).then(function () {
+    $('g3Pass').value = ''; closeBox(); napBo(['ebms']);
+    msg('✅ Đã lưu tài khoản Bình Anh trên máy này. Bấm So sánh EBMS để xem cột GPS3.', 'ok');
+  }).catch(function (e) {
+    if (truoc) localStorage.setItem('g3tk', truoc); else localStorage.removeItem('g3tk');   // thử sai thì giữ tài khoản cũ
+    G3_TOK = null;
+    $('g3Err').textContent = '❌ ' + g3Loi(e);
+  }).then(function () { $('g3Btn').disabled = false; $('g3Btn').textContent = 'Lưu trên máy này'; });
+};
+$('g3Xoa').onclick = function () {
+  localStorage.removeItem('g3tk'); G3_TOK = null; closeBox(); napBo(['ebms']);
+  msg('Đã xoá tài khoản Bình Anh khỏi máy này.', 'ok');
 };
 
 // Chỉ ĐỌC để tra tay. Cột xếp theo từng thứ cần so, 3 nguồn EBMS · PC (CityBus) · GPS đứng cạnh nhau; giờ VỀ in đậm (thứ cần soi nhất).
@@ -1208,6 +1341,7 @@ function syncView() {
   $('btnCopy').hidden = !co || !((MODE === 'bt' && BT) || MODE === 'nv');
   $('btnXlsx').hidden = !co || MODE !== 'bt' || !BT;
   $('btnEbFull').hidden = !co || MODE !== 'ebms';
+  $('btnG3').hidden = MODE !== 'ebms';
   $('ndBox').hidden = MODE !== 'nv';
   const hd = HD_MUC[MODE]; $('btnQ').hidden = !co || !hd; if (hd) $('btnQ').href = 'huongdan.html#' + hd;
   $('lvcRules').hidden = !co || MODE !== 'lvc';
