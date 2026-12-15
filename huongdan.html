@@ -424,12 +424,13 @@ svg.ie { display: inline-block; width: 1.05em; height: 1.05em; vertical-align: -
           <tr><td><b>Về bến</b></td><td>Giờ đến + 1 phút</td></tr>
           <tr><td><b>Xe quay đầu</b><br><small>(về sát giờ chuyến sau)</small></td><td>Về bến = giờ đến; điều xe = đi = giờ đến + 1 phút</td></tr>
         </table></div>
-        <p>Luôn giữ thứ tự: <b>đến ≤ về bến ≤ điều xe ≤ đi</b> của chuyến sau. Các lệnh 01 → 02 → 03 của cùng xe được nối liền. Chuyến trước không có giờ đến (mất chuyến, quên bấm) thì bỏ qua, nối với chuyến gần nhất có giờ đến.</p>
+        <p>Luôn giữ thứ tự: <b>đến ≤ về bến ≤ điều xe ≤ đi</b> của chuyến sau. Các lệnh của cùng xe được nối liền <b>theo giờ chạy</b>, không theo số lệnh (có xe lệnh 01 chạy chiều, lệnh 02 chạy sáng). Chuyến trước không có giờ đến (mất chuyến, quên bấm) thì bỏ qua, nối với chuyến gần nhất có giờ đến.</p>
         <h4>Không bao giờ đụng</h4>
         <ul>
           <li><b>Giờ đến</b> (giờ tiếp viên bấm kết thúc).</li>
           <li>Chuyến <b>chưa xác nhận về bến</b> (ô về bến trống): FUTA không cho ghi.</li>
           <li>Chuyến mất chuyến, lệnh không có xe đi.</li>
+          <li>Chuyến điều hành đã <b>xác nhận không về bến</b>: về bến để trống; ca tự động và Ký không chờ về bến chuyến đó.</li>
         </ul>
         <h4>Khi bấm Lưu</h4>
         <ul>
@@ -437,7 +438,7 @@ svg.ie { display: inline-block; width: 1.05em; height: 1.05em; vertical-align: -
           <li>Ca 1 / ca 2 tự động luôn lưu chậm.</li>
           <li>Đang lưu dần thì chưa bấm Lưu lại tuyến đó được, ca tự động cũng chờ xong mới ký.</li>
           <li>Dòng FUTA từ chối thì tự thử lại; xong hết đọc lại để kiểm khớp, rồi ghi 1 lần vào <b>Hoàn tác</b> kèm tên bạn.</li>
-          <li>Dòng <b><svg class="ie ie-warn" aria-hidden="true"><use href="#e-triangle-alert"/></svg> Cần xem / lỗi</b>: web không tự sửa được, bạn xem trên FUTA.</li>
+          <li>Dòng <b><svg class="ie ie-warn" aria-hidden="true"><use href="#e-triangle-alert"/></svg> Cần xem / lỗi</b>: web không tự sửa được, bạn xem trên FUTA. Dòng tính ra sai thứ tự mốc cũng vào đây, không tự lưu.</li>
         </ul>
       </div>
     </details>
@@ -490,13 +491,14 @@ svg.ie { display: inline-block; width: 1.05em; height: 1.05em; vertical-align: -
 
   <article class="fn" id="ca1">
     <div class="fn-h"><span class="ic"><svg class="ie" aria-hidden="true"><use href="#e-sun"/></svg></span><div><h3>Ca 1</h3><div class="tags"><span class="tag t-auto"><svg class="ie" aria-hidden="true"><use href="#e-bot"/></svg> 14:00</span><span class="tag t-sua"><svg class="ie" aria-hidden="true"><use href="#e-pencil"/></svg> Sửa · không ký</span></div></div></div>
-    <p class="short">Đúng <b>14:00</b> tự xác nhận về bến rồi chỉnh giờ <b>lệnh ca sáng</b>. Chạy 1 lần rồi tự tắt. Chuyến ca sáng về từ 14:00 thì Ca 2 chỉnh.</p>
+    <p class="short">Đúng <b>14:00</b> tự xác nhận về bến rồi chỉnh giờ <b>lệnh ca sáng</b>. Chuyến lịch trước 14:00 mà lúc đó chưa về thì cứ 10 phút xem lại, xe về là chỉnh luôn. Hết chuyến chờ thì tự tắt (muộn nhất 22:00).</p>
     <details class="more"><summary><span class="o">＋ Xem chi tiết</span><span class="c">－ Thu gọn</span></summary>
       <div class="detail">
-        <div class="flow"><span>14:00</span><i>›</i><span>Xác nhận về bến chuyến đã kết thúc</span><i>›</i><span>Chỉnh lệnh ca 1 theo luật <svg class="ie" aria-hidden="true"><use href="#e-zap"/></svg></span><i>›</i><span>Tự tắt</span></div>
+        <div class="flow"><span>14:00</span><i>›</i><span>Xác nhận về bến chuyến đã kết thúc</span><i>›</i><span>Chỉnh lệnh ca 1 theo luật <svg class="ie" aria-hidden="true"><use href="#e-zap"/></svg></span><i>›</i><span>10 phút xem lại chuyến chưa về</span><i>›</i><span>Tự tắt</span></div>
         <ul>
-          <li><b>Lệnh ca 1</b> = lệnh mà mọi chuyến có lịch <b>04:00–13:59</b>. Lệnh có chuyến 14:00–02:00 hôm sau là lệnh ca 2.</li>
+          <li><b>Chuyến ca 1</b> = chuyến có lịch <b>04:00–13:59</b>. Lệnh có chuyến 14:00–02:00 hôm sau là lệnh ca 2.</li>
           <li>Đúng 14:00 chỉnh luôn mọi chuyến <b>đã có giờ đến</b>, lịch trước 14:00, kể cả trong lệnh còn chuyến chiều. Không chờ xe về hết.</li>
+          <li>Chuyến lịch trước 14:00 mà 14:00 <b>chưa về</b> (vd lịch 13:40, về 14:44): Ca 1 vẫn bật, cứ 10 phút xem lại đúng các xe đó; về và xác nhận về bến là chỉnh chuyến đó. Hết chuyến chờ thì tự tắt; tới 22:00 còn thì Ca 2 lo lúc ký.</li>
           <li><b>Không ký</b>. Lệnh ca 1 được ký ở Ca 2 buổi tối (nếu bật Ca 2), hoặc ký tay.</li>
           <li>Bật Ca 1 là bật luôn <svg class="ie" aria-hidden="true"><use href="#e-square-parking"/></svg> Về bến tự động.</li>
           <li>Các lần sửa vào Hoàn tác như khi bạn tự bấm.</li>
@@ -518,8 +520,8 @@ svg.ie { display: inline-block; width: 1.05em; height: 1.05em; vertical-align: -
         <h4>Xe nào được ký</h4>
         <ul>
           <li>Chỉ xe <b>đã về bến chuyến cuối ít nhất 10 phút</b>.</li>
-          <li>Lệnh ca 2: chỉnh xong mới ký. Lệnh ca 1 có chuyến <b>về từ 14:00</b>: chạy xong là Ca 2 chỉnh hết lệnh (cả giờ về bến), không chờ 22:00. Lệnh ca 1 đỏ: chỉnh rồi ký. Còn lại ký luôn.</li>
-          <li>Xe <b>đang chạy / chưa chạy</b>: chờ. Lệnh không có xe đi, chuyến mất chuyến: bỏ qua.</li>
+          <li>Lệnh ca 2: chỉnh xong mới ký. Lệnh ca 1 có chuyến <b>về từ 14:00</b>: chạy xong là Ca 2 chỉnh hết lệnh (cả giờ về bến), không chờ 22:00. Lệnh ca 1 đỏ hoặc còn chuyến sai luật: chỉnh rồi ký. Lệnh nào còn sai luật thì không ký.</li>
+          <li>Xe <b>đang chạy / chưa chạy</b>: chờ. Lệnh không có xe đi, chuyến mất chuyến: bỏ qua. Chuyến đã xác nhận không về bến: không chờ về bến (là chuyến cuối thì ký từ giờ đến + 10 phút).</li>
           <li><b>Chưa chỉnh xong thì không ký.</b></li>
         </ul>
         <h4>Xe về muộn</h4>
