@@ -1916,8 +1916,8 @@ function renderCa2() {
     '<li>Chạy trên máy chủ bằng FUTA <b>' + esc(C2.futa || '') + '</b>, đóng web vẫn chạy. Máy chủ không lưu mật khẩu.</li>' +
     '<li>Tuyến bạn bật thì chỉ tài khoản này tắt được.</li>' +
     '<li>Trong lúc bật: mỗi 1 giờ tự xác nhận về bến.</li>' +
-    '<li><b>Ca 1:</b> ' + esc(c1.gio) + ' về bến rồi chỉnh luôn các chuyến đã chạy có lịch trước ' + esc(c1.gio) + ', kể cả lệnh còn chuyến chiều. Không bao giờ ký. Xe chưa về thì cứ 30 phút xem lại, về là chỉnh (muộn nhất 22:00), hết chuyến chờ thì tự tắt.</li>' +
-    '<li><b>Ca 2:</b> chỉ chỉnh chuyến lịch 14:00–02:00 (kể cả chuyến chiều trong lệnh sáng). Từ 14:00, mỗi 10 phút: xe nào đã về bến và hết chuyến thì chỉnh ngay, chưa ký.</li>' +
+    '<li><b>Ca 1:</b> ' + esc(c1.gio) + ' về bến rồi chỉnh luôn các chuyến đã chạy có lịch trước ' + esc(c1.gio) + ', kể cả lệnh còn chuyến chiều. Không bao giờ ký. Chuyến về sau ' + esc(c1.gio) + ' thì Ca 2 chỉnh: tuyến đã có người bật Ca 2 là Ca 1 giao lại rồi tự tắt; chưa ai bật thì Ca 1 chờ xe về, 18:00 soát lần cuối. Đóng web vẫn chạy, máy chủ giữ đăng nhập FUTA tới khi xong.</li>' +
+    '<li><b>Ca 2:</b> chỉnh chuyến lịch 14:00–02:00 và chuyến ca 1 <b>về bến từ 14:00</b>, kể cả trong lệnh đã ký sớm. Từ 14:00, mỗi 10 phút: xe nào đã về bến và hết chuyến thì chỉnh ngay, chưa ký.</li>' +
     '<li><b>Ca 2 từ 22:00:</b> ký mọi lệnh (cả lệnh ca 1) của xe đã về hết (sau về bến chuyến cuối ≥ 10 phút), xe về trước ký trước, về sau cùng ký sau cùng. Xe chưa về hết thì chưa ký. Lệnh bị đỏ thì chỉnh cả lệnh rồi mới ký.</li>' +
     '<li><b>Từ 23:50:</b> xe chưa về thì chỉnh trước, canh mỗi phút, về hết là ký ngay (muộn nhất 02:00).</li>' +
     '<li>Xe đang chạy, chưa chạy, lệnh không có xe đi, chuyến Mất Chuyến: bỏ qua. Chuyến đã xác nhận không về bến: không chờ về bến. Không đẩy lệnh.</li>' +
