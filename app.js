@@ -62,18 +62,85 @@ const GOOGLE_CLIENT_ID = '';
 const USER_MODE_ALL = false;
 const USER_MODE = USER_MODE_ALL || (function () { try { return localStorage.getItem('web_tk2') === '1'; } catch (e) { return false; } })();
 function tk2Thoat() {
-  const xong = function () { ['web_tk2', 'web_tk2k', 'web_sid', 'web_vk'].forEach(function (k) { localStorage.removeItem(k); }); location.reload(); };
+  const xong = function () { ['web_tk2', 'web_tk2k'].forEach(function (k) { localStorage.removeItem(k); }); matXoa('web_sid'); matXoa('web_vk'); location.reload(); };
   // 03/12/2026: báo máy chủ xoá phiên trước (trước chỉ xoá trên máy -> phiên nằm lại mãi trong kho của máy chủ)
   if (getSid()) apiPost({ action: 'logout' }, 15000).then(xong, xong); else xong();
 }
 
+// ===== KHO MẬT TRÊN MÁY (01/01/2027) =====
+// Trước đây mã truy cập, mã mở khoá, phiên FUTA, tài khoản + mật khẩu Bình Anh nằm CHỮ THƯỜNG trong localStorage: ai mở máy cũng đọc / chép được.
+// Giờ khoá bằng AES-GCM 256. Chìa do trình duyệt tự sinh, cất trong IndexedDB ở dạng KHÔNG XUẤT RA ĐƯỢC (extractable = false):
+// chép localStorage sang máy khác là vô dụng, sửa trộm 1 ký tự là không mở được (GCM tự phát hiện) và bị bỏ.
+// Trang mở kho 1 lần lúc khởi động rồi giữ bản đã mở trong biến MAT (đóng trang là mất).
+// KHÔNG chặn được: người ngồi ngay trước trình duyệt đang vào web sẵn. Máy dùng chung vẫn phải Đăng xuất.
+const MAT_TEN = ['web_key', 'web_sid', 'web_vk', 'edit_key', 'futa_fs', 'g3tk'];
+const MAT = {};
+let MAT_K = null;   // chìa của máy này; null = chưa mở được kho (trình duyệt quá cũ / chặn IndexedDB): chỉ nhớ tới khi đóng trang, không ghi chữ thường ra máy
+function matDoc(ten) { return MAT[ten] || ''; }
+function matLuu(ten, v) {
+  if (!v) { matXoa(ten); return Promise.resolve(false); }
+  MAT[ten] = String(v);
+  if (!MAT_K) try { localStorage.removeItem(ten); localStorage.removeItem('mat_' + ten); } catch (e) { /* bỏ */ }
+  return matGhi(ten);
+}
+function matXoa(ten) { delete MAT[ten]; try { localStorage.removeItem('mat_' + ten); localStorage.removeItem(ten); } catch (e) { /* bỏ */ } }
+function matGhi(ten) {
+  const v = MAT[ten]; if (!MAT_K || !v) return Promise.resolve(false);
+  const enc = new TextEncoder(), iv = crypto.getRandomValues(new Uint8Array(12));
+  return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv, additionalData: enc.encode(ten) }, MAT_K, enc.encode(v)).then(function (ct) {
+    if (MAT[ten] !== v) return false;   // vừa đổi / đăng xuất trong lúc khoá: bỏ bản này
+    localStorage.setItem('mat_' + ten, 'm1.' + b64(iv) + '.' + b64(ct)); localStorage.removeItem(ten);   // cất xong bản khoá mới xoá bản chữ thường cũ
+    return true;
+  }).catch(function () { return false; });
+}
+function matGiai(ten, goi) {
+  return Promise.resolve().then(function () {
+    const a = String(goi).split('.'); if (a[0] !== 'm1' || a.length !== 3) throw new Error('kho');
+    return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(a[1]), additionalData: new TextEncoder().encode(ten) }, MAT_K, unb64(a[2]));
+  }).then(function (pt) { return new TextDecoder().decode(pt); });
+}
+function matChia() {   // lấy chìa của máy này, chưa có thì sinh (2 tab cùng mở lần đầu: tab sau dùng chìa tab trước)
+  if (!(window.crypto && crypto.subtle && window.indexedDB)) return Promise.reject(new Error('kho'));
+  return new Promise(function (ok, loi) {
+    const r = indexedDB.open('webedit-kho', 1);
+    r.onupgradeneeded = function () { r.result.createObjectStore('chia'); };
+    r.onsuccess = function () { ok(r.result); }; r.onerror = function () { loi(r.error); };
+  }).then(function (db) {
+    const lay = moi => new Promise(function (ok, loi) {
+      const tx = db.transaction('chia', moi ? 'readwrite' : 'readonly'), st = tx.objectStore('chia'), g = st.get('may'); let k = null;
+      g.onsuccess = function () { k = g.result || null; if (!k && moi) { st.put(moi, 'may'); k = moi; } };
+      tx.oncomplete = function () { ok(k); }; tx.onerror = tx.onabort = function () { loi(tx.error); };
+    });
+    return lay(null).then(function (k) { return k || crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']).then(lay); })
+      .finally(function () { db.close(); });
+  });
+}
+function matMo() {   // không bao giờ lỗi; quá 3 giây chưa mở được thì web vẫn chạy, kho mở xong sau cũng tự cất
+  try { MAT_TEN.forEach(function (t) { const v = localStorage.getItem(t); if (v) MAT[t] = v; }); } catch (e) { /* bỏ */ }   // bản chữ thường của web cũ: dùng luôn, khoá lại bên dưới
+  const mo = matChia().then(function (k) {
+    MAT_K = k;
+    return Promise.all(MAT_TEN.map(function (t) {
+      if (MAT[t]) return matGhi(t);
+      const goi = localStorage.getItem('mat_' + t); if (!goi) return null;
+      return matGiai(t, goi).then(function (v) { if (!MAT[t]) MAT[t] = v; }, function () { if (localStorage.getItem('mat_' + t) === goi) localStorage.removeItem('mat_' + t); });
+    }));
+  }).catch(function () { /* không có kho: xem MAT_K */ });
+  return Promise.race([mo, new Promise(function (r) { setTimeout(r, 3000); })]);
+}
+window.addEventListener('storage', function (ev) {   // tab khác vừa đăng nhập / đăng xuất
+  if (ev.key === null) { MAT_TEN.forEach(function (t) { delete MAT[t]; }); return; }
+  const t = String(ev.key).replace(/^mat_/, ''); if (ev.key !== 'mat_' + t || MAT_TEN.indexOf(t) < 0) return;
+  if (!ev.newValue) delete MAT[t];
+  else if (MAT_K) matGiai(t, ev.newValue).then(function (v) { MAT[t] = v; }, function () { /* bỏ */ });
+});
+
 // ===== MÃ TRUY CẬP + TÊN (khi tắt tài khoản, mã khớp Script Property WEB_KEY): nhập 1 lần ở khung "Vào web", lưu trên máy này =====
-function getKey() { try { return localStorage.getItem('web_key') || ''; } catch (e) { return ''; } }
+function getKey() { return matDoc('web_key'); }
 function getWho() { try { return localStorage.getItem('web_who') || ''; } catch (e) { return ''; } }
 function authParam() { return USER_MODE ? { sid: getSid(), src: 'web' } : { key: getKey(), who: getWho(), src: 'web' }; }
 
 // ===== ĐĂNG NHẬP (tài khoản web, gắn tài khoản FUTA riêng) =====
-function getSid() { try { return localStorage.getItem('web_sid') || ''; } catch (e) { return ''; } }
+function getSid() { return matDoc('web_sid'); }
 let ME = null;
 
 // ===== KÉT TÀI KHOẢN (27/11/2026): mỗi người dùng CHÍNH tài khoản CityBus + EBMS + GPS3 của mình =====
@@ -104,7 +171,7 @@ function ketMo(k64, v) {
   return aesKey(k64).then(function (k) { return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(a[1]) }, k, unb64(a[2])); })
     .then(function (pt) { return JSON.parse(new TextDecoder().decode(pt)); });
 }
-function getVk() { try { return localStorage.getItem('web_vk') || ''; } catch (e) { return ''; } }
+function getVk() { return matDoc('web_vk'); }
 /** Tài khoản EBMS + GPS3 của người đang đăng nhập (mở két trên máy này). Thiếu -> lỗi e.cred, mở khung 🔐. */
 // kind 'g3' (Chụp GPS, 03/12/2026): chỉ cần GPS3 của chính người dùng; bỏ trống = cần cả EBMS + GPS3 (So sánh EBMS)
 function getCred(kind) {
@@ -136,13 +203,22 @@ function credThieu(v, can) {
 // Gọi bằng fetch KHÔNG gửi cookie Google (credentials 'omit'): trình duyệt đăng nhập nhiều tài khoản Google /
 // cookie Google cũ làm script.google.com chuyển hướng vòng vèo -> trang chậm, đổi trình duyệt mới hết.
 // fetch lỗi mạng thì mới dùng JSONP (cách cũ) làm dự phòng.
-let _n = 0, NO_FETCH = false;
+// 01/01/2027: đường dự phòng JSONP để MỌI THỨ trên URL và là GỬI LẠI lần 2, nên chỉ cho lệnh CHỈ ĐỌC, không mang mã phiên FUTA / mã mở khoá /
+// phiên tài khoản. Lưu, ký, hoàn tác, bật ca: mất mạng thì báo, không bao giờ tự gửi lại (máy chủ có thể đã làm rồi, ký thì không gỡ được).
+let _n = 0;
+const JSONP_DUOC = { routes: 1, load: 1, lvc: 1, lvcday: 1, nv: 1, con: 1, bangtai: 1, ebms: 1, gpsstatus: 1, cachu: 1 };
+const laGhi = p => p.action === 'autosave' || p.action === 'kysave' || (p.action === 'undo' && p.op === 'run') || (p.action === 'veben' && !!p.set) ||
+  (p.action === 'ca2' && /^(on1?|off1?|run)$/.test(p.op || ''));
 function apiOnce(params, timeoutMs) {
   // Bật tài khoản: So sánh EBMS chạy bằng tài khoản EBMS + GPS3 trong két của chính người dùng
   if (USER_MODE && params.action === 'ebms' && !params.cred) return getCred().then(function (c) { return apiOnce(Object.assign({}, params, { cred: c }), timeoutMs); });
-  const coMk = !!params.cred;   // có mật khẩu trong yêu cầu: KHÔNG BAO GIỜ rơi về JSONP (JSONP để mọi thứ trên URL)
-  const netErr = function () { const x = new Error('Không kết nối được tới máy chủ, thử lại sau ít giây.'); x.net = true; throw x; };
-  if (NO_FETCH || !window.fetch) return coMk ? Promise.resolve().then(netErr) : apiJsonp(params, timeoutMs);
+  const duPhong = !USER_MODE && !params.cred && !!JSONP_DUOC[params.action], ghi = laGhi(params);
+  const netErr = function () {
+    const x = new Error(ghi ? 'Mất kết nối giữa chừng, CHƯA RÕ máy chủ đã làm xong chưa. Kiểm tra lại (bấm Lấy mới hoặc mở Hoàn tác) trước khi bấm lần nữa.'
+                            : 'Không kết nối được tới máy chủ, thử lại sau ít giây.');
+    x.net = !ghi; throw x;
+  };
+  if (!window.fetch) return duPhong ? apiJsonp(params, timeoutMs) : Promise.resolve().then(netErr);
   const ctl = new AbortController(), timer = setTimeout(function () { ctl.abort(); }, timeoutMs || 120000);
   // BẢO MẬT (05/11/2026): gửi bằng POST, mã truy cập / mã mở khoá / phiên FUTA nằm trong thân yêu cầu, KHÔNG nằm trên URL
   // (URL hay bị lưu lại ở lịch sử, nhật ký proxy / máy chủ). doPost (Gps.gs) chuyển sang web_handle_ y như doGet.
@@ -150,9 +226,8 @@ function apiOnce(params, timeoutMs) {
     .then(function (r) { return r.json(); })
     .then(function (data) { if (!data || !data.ok) throw apiErr(data); return data; }, function (e) {
       if (e.name === 'AbortError') throw new Error('Hết thời gian chờ');
-      if (coMk) netErr();
-      if (e instanceof SyntaxError) { NO_FETCH = true; return apiJsonp(params, timeoutMs); } // máy chủ không trả JSON
-      return apiJsonp(params, timeoutMs); // lỗi mạng / CORS: thử lại bằng JSONP
+      if (!duPhong) netErr();
+      return apiJsonp(params, timeoutMs); // lệnh chỉ đọc: lỗi mạng / CORS / máy chủ không trả JSON thì thử lại 1 lần bằng JSONP (lần sau vẫn đi POST)
     })
     .finally(function () { clearTimeout(timer); });
 }
@@ -181,6 +256,7 @@ function apiJsonp(params, timeoutMs) {
 // Lỗi từ server: data.login -> hiện màn đăng nhập; data.futa -> phiên FUTA hết hạn, nhập lại ở mục Tài khoản
 function apiErr(data) {
   const e = new Error((data && data.error) || 'Lỗi không xác định');
+  e.srv = !!(data && data.error);   // máy chủ trả lời hẳn hoi (khác với mất mạng / hết giờ chờ)
   if (data && data.login && USER_MODE) { e.login = true; showAuth('login'); }
   if (data && data.futa) e.futa = true;
   if (data && data.futaLogin) e.futaLogin = true;   // ⚡ Tự chỉnh: chưa đăng nhập FUTA riêng / hết phiên
@@ -200,13 +276,14 @@ function apiPost(params, timeoutMs) {
     .finally(function () { clearTimeout(timer); });
 }
 
-function api(params, timeoutMs, tries) {
-  tries = tries == null ? 2 : tries; // thử lại tối đa 2 lần
+// apiLap tự gọi lại chính nó (không gọi api): api bị bọc ở mục KHOÁ NÚT, gọi lại qua đó thì lượt thử lại của lệnh đọc nền bị tính là thao tác và khoá nút
+function api(params, timeoutMs, tries) { return apiLap(params, timeoutMs, tries == null ? 2 : tries); } // thử lại tối đa 2 lần
+function apiLap(params, timeoutMs, tries) {
   return apiOnce(params, timeoutMs).catch(function (e) {
     if (e.net && tries > 0) {
       msg('Kết nối chập chờn, đang thử lại...');
       return new Promise(function (r) { setTimeout(r, 1500); })
-        .then(function () { return api(params, timeoutMs, tries - 1); });
+        .then(function () { return apiLap(params, timeoutMs, tries - 1); });
     }
     throw e;
   });
@@ -220,6 +297,8 @@ function isoDate() { // dd/mm/yyyy (gõ tắt dd/mm hoặc dd/mm/yy cũng đư�
   const m = $('date').value.trim().match(/^(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](\d{2}|\d{4}))?$/);
   if (!m) return '';
   const y = !m[3] ? vnToday().slice(-4) : m[3].length === 2 ? '20' + m[3] : m[3];
+  const d = new Date(Date.UTC(+y, +m[2] - 1, +m[1]));
+  if (d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[1]) return '';   // ngày không có thật (31/02, 99/99)
   return y + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0');
 }
 // Chưa chọn đúng tuyến / ngày: báo đúng lỗi, đưa con trỏ tới ô cần sửa. Trả true nếu còn thiếu.
@@ -270,7 +349,8 @@ function loadRoutes() {
     msg('❌ ' + loiTen(e), 'err');
   });
 }
-loadRoutes();
+// loadRoutes() được gọi ở khoiDong() cuối file. Trước gọi ngay tại đây: biến RB khai báo ở dưới chưa có -> lỗi -> danh sách tuyến lưu trên máy bị xoá,
+// "mở web hiện ngay" không bao giờ chạy.
 
 // Đổi chữ người dùng gõ thành tuyến: khớp đúng cả dòng, hoặc đúng mã tuyến (gõ "1" cũng ra "01"), hoặc chỉ có 1 tuyến chứa chữ đó
 // (không phân biệt dấu: "cong vien" = "Công viên")
@@ -504,9 +584,10 @@ function ovNen() {
   dayNen();
   const s = sel(); if (!s.id || !isoDate()) return;
   const xong = function (res) { ovCards(); if (MODE !== 'ov') return; if (res && res.at && res._key === curKey()) showDataAt(res.at); renderOv(); };
+  const key = curKey();
   LV_LOI = '';
-  nap('load', s).then(xong, function (e) { ovCards(); if (MODE === 'ov') msg('❌ ' + loiTen(e), 'err'); });
-  nap('lvc', s, null, 180000).then(xong, function () { LV_LOI = s.id + '|' + isoDate(); xong(); });
+  nap('load', s).then(xong, function (e) { ovCards(); if (MODE === 'ov' && curKey() === key) msg('❌ ' + loiTen(e), 'err'); });
+  nap('lvc', s, null, 180000).then(xong, function () { if (curKey() === key) LV_LOI = key; xong(); });
 }
 // ===== ĐẨY LỆNH (anh dặn 18/11/2026): lệnh ngày D phải ĐẨY ("Đã xác nhận hoàn thành" trên trang Lệnh vận chuyển điện tử) trước 12:00 ngày D+2.
 // Chọn / đổi tuyến: đọc ngầm lệnh HÔM KIA (tính theo HÔM NAY, không theo ô ngày) rồi báo lệnh nào chưa đẩy. Chỉ đọc, không bấm gì trên FUTA.
@@ -804,21 +885,21 @@ $('btnEbms').onclick = function () {
 
 // ===== GPS3 HỎI TỪ MÁY NÀY (16/12/2026, anh chọn "cách b") =====
 // Bình Anh chặn mọi máy ở nước ngoài (máy chủ Google, GitHub) từ khoảng 14/12/2026. Máy ở Việt Nam vào được, và API GPS3 cho web gọi thẳng.
-// Máy nào lưu tài khoản Bình Anh (localStorage 'g3tk', KHÔNG gửi lên máy chủ web) thì So sánh EBMS gửi g3tb=1:
+// Máy nào lưu tài khoản Bình Anh (kho mật 'g3tk', KHÔNG gửi lên máy chủ web) thì So sánh EBMS gửi g3tb=1:
 //   máy chủ so CityBus – EBMS như cũ rồi trả res.g3 = {ngay, xe: {biển: {id, companyId} | 0 | null}} (null = chưa biết mã xe GPS3)
 //   -> web đăng nhập GPS3, tra mã xe còn thiếu (danh sách xe), lấy ra/vào trạm + dừng đỗ từng xe, gửi lên 'ebmsgps' để máy chủ tính như cũ.
 // Máy chưa lưu tài khoản: như cũ (máy chủ tự hỏi GPS3; đang bị chặn thì dòng 🛰 báo).
 const G3_API = 'https://gps3.binhanh.vn/api/v1';
 let G3_TOK = null;   // { t: token, at: lúc lấy } — chỉ giữ trong trang, 45 phút
-function g3Tk() { try { const x = JSON.parse(localStorage.getItem('g3tk') || 'null'); return x && x.u && x.p ? x : null; } catch (e) { return null; } }
+function g3Tk() { try { const x = JSON.parse(matDoc('g3tk') || 'null'); return x && x.u && x.p ? x : null; } catch (e) { return null; } }
 function g3Post(duong, body, tok) {
   const h = { 'Content-Type': 'application/json' };
   if (tok) h.Authorization = 'Bearer ' + tok;
   return fetch(G3_API + duong, { method: 'POST', headers: h, body: JSON.stringify(body), credentials: 'omit', cache: 'no-store' });
 }
-function g3Login(force) {
+function g3Login(force, thu) {   // thu = { u, p }: đăng nhập thử tài khoản vừa gõ, chưa lưu
   if (!force && G3_TOK && Date.now() - G3_TOK.at < 45 * 60000) return Promise.resolve(G3_TOK.t);
-  const tk = g3Tk();
+  const tk = thu || g3Tk();
   if (!tk) return Promise.reject(new Error('máy này chưa lưu tài khoản Bình Anh'));
   return g3Post('/authentication/login', { UserName: tk.u, Password: tk.p, IPClient: '127.0.0.1', AppType: 0, ClientType: 1 })
     .then(function (r) { return r.json(); }).then(function (j) {
@@ -914,19 +995,18 @@ $('fG3').onsubmit = function (ev) {
   const u = $('g3User').value.trim(), cu = g3Tk(), pw = $('g3Pass').value || (cu && cu.u === u ? cu.p : '');
   if (!u || !pw) { $('g3Err').textContent = '❌ Nhập đủ tài khoản và mật khẩu Bình Anh'; return; }
   $('g3Err').textContent = ''; $('g3Btn').disabled = true; $('g3Btn').textContent = 'Đang thử đăng nhập Bình Anh...';
-  const truoc = localStorage.getItem('g3tk');
-  localStorage.setItem('g3tk', JSON.stringify({ u: u, p: pw })); G3_TOK = null;
-  g3Login(true).then(function () {
+  G3_TOK = null;
+  g3Login(true, { u: u, p: pw }).then(function () {   // đăng nhập được mới lưu; sai thì tài khoản cũ còn nguyên
+    matLuu('g3tk', JSON.stringify({ u: u, p: pw }));
     $('g3Pass').value = ''; closeBox(); napBo(['ebms']);
     msg('✅ Đã lưu tài khoản Bình Anh trên máy này. Bấm So sánh EBMS để xem cột GPS3.', 'ok');
   }).catch(function (e) {
-    if (truoc) localStorage.setItem('g3tk', truoc); else localStorage.removeItem('g3tk');   // thử sai thì giữ tài khoản cũ
     G3_TOK = null;
     $('g3Err').textContent = '❌ ' + g3Loi(e);
   }).then(function () { $('g3Btn').disabled = false; $('g3Btn').textContent = 'Lưu trên máy này'; });
 };
 $('g3Xoa').onclick = function () {
-  localStorage.removeItem('g3tk'); G3_TOK = null; closeBox(); napBo(['ebms']);
+  matXoa('g3tk'); G3_TOK = null; closeBox(); napBo(['ebms']);
   msg('Đã xoá tài khoản Bình Anh khỏi máy này.', 'ok');
 };
 
@@ -1264,15 +1344,14 @@ function setTab(t) {
 }
 document.querySelectorAll('.tab').forEach(function (b) { b.onclick = function () { setTab(b.dataset.tab); }; });
 function tabDau() { try { return localStorage.getItem('web_tab') || 'xem'; } catch (e) { return 'xem'; } }   // thẻ lạ / đang ẩn: setTab tự về 'xem'
-setTimeout(function () { syncView(); setTab(tabDau()); }, 0);   // đợi chạy hết file (các biến dùng khi đổi thẻ khai báo ở dưới); trước đó index.html để sẵn thẻ Tuyến
+// setTab(tabDau()) được gọi ở khoiDong() cuối file; trước đó index.html để sẵn thẻ Tuyến
 
 // ===== TÍNH NĂNG ẨN: ĐIỀU HÀNH =====
 // Mở khoá: bấm 5 lần liên tiếp vào biểu tượng 🚌 ở đầu trang, nhập EDIT_KEY. Mã được server kiểm tra (không chỉ ẩn nút).
-function getEkey() { try { return localStorage.getItem('edit_key') || ''; } catch (e) { return ''; } }
+function getEkey() { return matDoc('edit_key'); }
 function setUnlocked(on) {
   $('btnKy').hidden = !on; $('tabLap').hidden = !on; $('meDh').hidden = !on;   // mở khoá = hiện thêm ✍️ Ký, 🅿️ Về bến, 📅 Lập bảng tài; khoá lại ở khung tài khoản
   $('btSub').hidden = !on || (TAB !== 'bt' && TAB !== 'lap');
-  document.querySelectorAll('a.bt55').forEach(function (a) { a.style.display = on ? 'inline-flex' : 'none'; });   // 📋 Bảng tài 55 chỉ hiện khi mở khoá
   if (on) { if (TAB === 'ca' && C2) vebenCall({}, true); return; }
   if (TAB === 'lap') setTab('bt');
   delete TAB_VIEW.lap; VB = null; KY = null;
@@ -1281,11 +1360,11 @@ function setUnlocked(on) {
 }
 function tryUnlock(ekey, silent) {
   return api({ action: 'editauth', ekey: ekey }, 30000, 1).then(function () {
-    localStorage.setItem('edit_key', ekey); setUnlocked(true);
+    if (matDoc('edit_key') !== ekey) matLuu('edit_key', ekey); setUnlocked(true);
     if (!silent) msg('🔓 Đã mở: ✍️ Ký, 🅿️ Về bến, 📅 Lập bảng tài' + (USER_MODE ? '' : ' · 👤 Thử tài khoản ở khung 👤'), 'ok');
     else if (localStorage.getItem('web_tab') === 'lap') setTab('lap');
   }).catch(function (e) {
-    if (silent) { if (!e.net && !e.login && !/tạm khoá/.test(e.message)) { localStorage.removeItem('edit_key'); setUnlocked(false); } return; } // chưa đăng nhập thì giữ mã
+    if (silent) { if (e.srv && !e.login && !/tạm khoá|đang gặp lỗi/i.test(e.message)) { matXoa('edit_key'); setUnlocked(false); } return; } // chưa đăng nhập thì giữ mã
     msg('❌ ' + loiTen(e), 'err');
   });
 }
@@ -1304,8 +1383,7 @@ function tryUnlock(ekey, silent) {
       localStorage.setItem('web_tk2', '1'); location.reload();
     }).catch(function (e) { closeBox(); msg('❌ ' + loiTen(e), 'err'); });
   };
-  $('btnLock').onclick = function () { localStorage.removeItem('edit_key'); setUnlocked(false); closeBox(); msg('🔒 Đã khoá lại', 'ok'); };
-  if (getEkey() && (getSid() || !USER_MODE)) setTimeout(function () { tryUnlock(getEkey(), true); }, 800); // mã cũ còn đúng thì tự mở lại
+  $('btnLock').onclick = function () { matXoa('edit_key'); setUnlocked(false); closeBox(); msg('🔒 Đã khoá lại', 'ok'); };
 })();
 
 // ===== CHUYỂN NGÀY TRƯỚC / SAU =====
@@ -1360,15 +1438,15 @@ new MutationObserver(syncView).observe($('out'), { childList: true });
 let AU = null;
 
 // ⚡ Tự chỉnh dùng TÀI KHOẢN FUTA CỦA NGƯỜI BẤM: đăng nhập 1 lần -> máy chủ giữ phiên tới khi đăng xuất (không lưu mật khẩu; bỏ hạn 6 giờ từ 28/11/2026), web nhớ mã phiên.
-function getFs() { try { const v = localStorage.getItem('futa_fs') || ''; return /^[0-9a-f]{64}$/.test(v) ? v : ''; } catch (e) { return ''; } }
+function getFs() { const v = matDoc('futa_fs'); return /^[0-9a-f]{64}$/.test(v) ? v : ''; }
 function setFs(r) {
   // đổi / thoát tài khoản: không để lại màn ca của người trước (ca đang bật trên máy chủ vẫn chạy)
   if (!r || r.futa !== localStorage.getItem('futa_user')) {
     C2 = null; ca2Mini(); delete TAB_VIEW.ca;
     if (MODE === 'ca2') { MODE = 'none'; xoaMan(); }
   }
-  if (r) { localStorage.setItem('futa_fs', r.fs); localStorage.setItem('futa_user', r.futa); localStorage.setItem('futa_het', r.het || ''); }
-  else ['futa_fs', 'futa_user', 'futa_het'].forEach(function (k) { localStorage.removeItem(k); });
+  if (r) { matLuu('futa_fs', r.fs); localStorage.setItem('futa_user', r.futa); localStorage.setItem('futa_het', r.het || ''); }
+  else { matXoa('futa_fs'); ['futa_user', 'futa_het'].forEach(function (k) { localStorage.removeItem(k); }); }
   futaMe();
   if (!r && TAB === 'ca') caCanFuta();
 }
@@ -1406,7 +1484,7 @@ $('fHello').onsubmit = function (ev) {
   const k = $('hKey').value.trim(), w = $('hWho').value.trim().slice(0, 60);
   if (!k) { $('hErr').textContent = '❌ Nhập mã truy cập'; return; }
   if (!w) { $('hErr').textContent = '❌ Nhập tên của bạn'; return; }
-  localStorage.setItem('web_key', k); localStorage.setItem('web_who', w);
+  matLuu('web_key', k); localStorage.setItem('web_who', w);
   closeBox(); setMe(ME); loadRoutes();
 };
 function openMe() { $('meName').textContent = getWho(); futaMe(); openBox('me'); }
@@ -1439,11 +1517,6 @@ $('btnFutaOut').onclick = function () {
   if (fs) api({ action: 'futalogout', fs: fs }, 30000, 0).catch(function () {});
   msg('Đã đăng xuất FUTA trên máy này.', 'ok');
 };
-futaMe();
-if (getFs()) setTimeout(function () { ca2Call({}, true); }, 1500);   // đọc trạng thái ca của tài khoản này để hiện dòng nhỏ dưới nút
-if (getFs()) setTimeout(function () {   // phiên còn dùng được không (đổi mật khẩu FUTA thì hết)
-  api({ action: 'futame', fs: getFs() }, 30000, 0).then(function (r) { if (!r.futa) setFs(null); }).catch(function () {});
-}, 1200);
 
 $('btnAuto').onclick = function () {
   if (!getFs()) { futaForm('', auHoiCa); return; }
@@ -1469,13 +1542,14 @@ function autoPlan(prefix) {
   const s = sel();
   if (thieuSel(s)) return Promise.resolve();
   const plate = $('plate').value.trim().toUpperCase(), pre = prefix ? prefix + '\n' : '';
+  const key = s.id + '|' + isoDate(), ngay = $('date').value;
   const ca = AU_CA, caTen = AU_CA_TEN[ca] ? ', ' + AU_CA_TEN[ca] : ', cả ngày';
   ++VIEW_ID; MODE = 'auto'; AU = null; xoaMan(); syncView();   // nhận màn ngay: kết quả đọc nền của màn trước (EBMS, lệnh...) về muộn không vẽ đè lên
   $('btnAuto').disabled = true;
   msg(pre + 'Đang tính ' + (plate ? 'xe ' + plate : 'tuyến ' + s.code) + caTen + ' theo luật (chưa ghi gì)...');
   return api({ action: 'autoplan', fs: getFs(), routeId: s.id, label: s.code, date: isoDate(), plate: plate, ca: ca }, 180000).then(function (res) {
     if (!res.stats) throw new Error('Server chưa có action "autoplan". Dán edit.gs mới, thêm router vào web.gs, rồi Deploy lại BẢN MỚI.');
-    AU = res; AU.sel = s; AU.caTen = AU_CA_TEN[ca] || 'cả ngày (cả 2 ca)';
+    AU = res; AU.sel = s; AU.key = key; AU.ten = 'tuyến ' + s.code + (plate ? ' · xe ' + plate : '') + ' · ' + ngay; AU.caTen = AU_CA_TEN[ca] || 'cả ngày (cả 2 ca)';
     renderAuto();
     const st = res.stats;
     if (ca && res.ca !== ca) throw new Error('Máy chủ chưa lên bản chia ca: dán đè edit.gs + ca2.gs rồi Triển khai phiên bản mới.');
@@ -1484,7 +1558,7 @@ function autoPlan(prefix) {
       auTheoDoi(AU);
       return;
     }
-    msg(pre + (st.sua ? 'Sẽ sửa ' + st.sua + ' chuyến' + caTen + ', chưa ghi gì.' : '✅ Không còn gì cần sửa' + caTen + '.') +
+    msg(pre + (st.sua ? 'Tuyến ' + s.code + ': sẽ sửa ' + st.sua + ' chuyến' + caTen + ', chưa ghi gì.' : '✅ Tuyến ' + s.code + ': không còn gì cần sửa' + caTen + '.') +
       (st.canXem ? ' ' + st.canXem + ' chuyến cần xem.' : '') + (st.loi ? ' ' + st.loi + ' lỗi.' : ''), st.canXem || st.loi ? 'warn' : 'ok');
   }).catch(function (e) {
     if (e.futaLogin) { setFs(null); futaForm(e.message, function () { autoPlan(prefix); }); return; }
@@ -1504,7 +1578,7 @@ function renderAuto() {
     return d ? '<td class="green">' + esc(d.from) + ' → ' + esc(d.to) + '</td>' : '<td></td>';
   };
 
-  let out = '<div class="panel-note">⚡ Đang chỉnh: <b>' + esc(AU.caTen || 'cả ngày') + '</b> · bấm ⚡ Chỉnh lệnh để chọn ca khác</div>';
+  let out = '<div class="panel-note">⚡ Đang chỉnh: <b>' + esc(AU.ten) + ' · ' + esc(AU.caTen || 'cả ngày') + '</b> · bấm ⚡ Chỉnh lệnh để chọn ca khác</div>';
   if (AU.errors.length || AU.problems.length) {
     out += '<h3>⚠️ Cần xem / lỗi (không tự sửa)</h3><div class="ord-warn">' +
       AU.errors.map(function (e) { return '<div>❌ ' + esc(e) + '</div>'; }).join('') +
@@ -1540,7 +1614,9 @@ function renderAuto() {
 $('out').addEventListener('click', function (ev) {
   const b = ev.target.closest && ev.target.closest('button[data-auto="save"]');
   if (!b || MODE !== 'auto' || !AU || !AU.planId) return;
-  // Không hỏi lại: bảng xem trước đã là bước xác nhận, lưu xong có thanh ↩️ Hoàn tác ngay bên trên
+  // Không hỏi lại: bảng xem trước đã là bước xác nhận, lưu xong có thanh ↩️ Hoàn tác ngay bên trên.
+  // Riêng khi ô Tuyến / Ngày đã đổi sang chỗ khác mà bảng vẫn là của tuyến cũ thì phải hỏi, kẻo lưu nhầm tuyến.
+  if (curKey() !== AU.key && !confirm('Bảng này là của ' + AU.ten + ', KHÁC với tuyến / ngày đang chọn ở trên.\n\nVẫn lưu cho ' + AU.ten + '?')) return;
   $('out').querySelectorAll('button').forEach(function (x) { x.disabled = true; });
   $('btnAuto').disabled = true;
   const nhanh = b.dataset.nhanh === '1';
@@ -1558,7 +1634,7 @@ $('out').addEventListener('click', function (ev) {
       return;
     }
     const bad = r.verifyBad.concat(r.failed, r.skipped);
-    const line = (bad.length || r.stopped ? '⚠️ ' : '✔ ') + 'Đã lưu + kiểm khớp ' + r.saved + ' chuyến (' + r.elapsed + 's)' +
+    const line = (bad.length || r.stopped ? '⚠️ ' : '✔ ') + 'Tuyến ' + au.sel.code + ': đã lưu + kiểm khớp ' + r.saved + ' chuyến (' + r.elapsed + 's)' +
       (r.verifyBad.length ? ', VERIFY LỆCH ' + r.verifyBad.length : '') + (r.failed.length ? ', lỗi lưu ' + r.failed.length : '') +
       (r.skipped.length ? ', bỏ qua ' + r.skipped.length : '') + (r.stopped ? ', chưa kịp lưu ' + r.stopped + ' (hết giờ, bấm lại)' : '') +
       (bad.length ? '\n' + bad.join('\n') : '');
@@ -2058,8 +2134,7 @@ function btGrid(bl) {
 }
 
 function renderBt() {
-  const top = '<div class="gp-top">' + rpHtml('bt', BTR, [], 'Tuyến') +
-    '<a class="act act-soft bt55" style="align-self:flex-start;display:' + ($('tabLap').hidden ? 'none' : 'inline-flex') + ';align-items:center;text-decoration:none" href="Bang-tai-55-rut-them-xe-9.html" target="_blank" rel="noopener" title="Mở bảng tài tuyến 55 (tab mới)">📋 Bảng tài 55</a></div>';
+  const top = '<div class="gp-top">' + rpHtml('bt', BTR, [], 'Tuyến') + '</div>';
   if (!BT) { $('stats').innerHTML = ''; setOut(top); return; }
   const bl = btBlocks();
   $('stats').innerHTML = BT.routes.map(r => '<div class="stat e-n"><b>' + r.ben.reduce((s, b) => s + b.rows.length, 0) + '</b>Chuyến tuyến ' + esc(r.tuyen) + '</div>').join('');
@@ -2652,7 +2727,7 @@ function authForm(form, busyText, check, send, done) {
   };
 }
 function onLogin(res) {
-  localStorage.setItem('web_sid', res.sid); if (res._vk) localStorage.setItem('web_vk', res._vk);
+  matLuu('web_sid', res.sid); if (res._vk) matLuu('web_vk', res._vk);
   setMe(res.user); hideAuth();
   msg('✅ Xin chào ' + res.user.name, 'ok'); loadRoutes();
   if (getEkey()) tryUnlock(getEkey(), true); // mở lại tính năng sửa lệnh nếu đã nhập mã trước đó
@@ -2720,7 +2795,7 @@ authForm($('fPw'), 'Đang đổi...', function (v) {
     const lai = ME.v ? ketMo(k[0].key, ME.v).then(function (c) { return ketKhoa(k[1].key, c); }, function () { return ''; }) : Promise.resolve('');
     return lai.then(function (ket) {
       return apiPost({ action: 'doimk', old: k[0].auth, pass: k[1].auth, v: ket }, 60000);
-    }).then(function (res) { localStorage.setItem('web_vk', k[1].key); return res; });
+    }).then(function (res) { matLuu('web_vk', k[1].key); return res; });
   });
 }, function (res) { if (res.user) setMe(res.user); authOk($('fPw'), '✅ Đã đổi mật khẩu. Các máy khác đã bị đăng xuất.'); });
 
@@ -2730,14 +2805,16 @@ $('btnTk2Out').hidden = !USER_MODE || USER_MODE_ALL;   // đang thử tài kho�
 $('btnTk2Out').onclick = function () { if (confirm('Thoát chế độ thử tài khoản, quay về dùng mã truy cập?')) tk2Thoat(); };
 $('btnLogout').onclick = function () {
   apiPost({ action: 'logout' }, 30000).catch(function () {});
-  localStorage.removeItem('web_sid'); localStorage.removeItem('web_vk'); setMe(null);
+  // thoát luôn FUTA trên máy này: trước còn sót lại, người đăng nhập sau sẽ sửa lệnh bằng FUTA của người trước (ca đang bật trên máy chủ vẫn chạy)
+  const fs = getFs(); if (fs) { setFs(null); api({ action: 'futalogout', fs: fs }, 30000, 0).catch(function () {}); }
+  matXoa('web_sid'); matXoa('web_vk'); setMe(null);   // giữ mã mở khoá: màn đăng ký cần (tk2)
   xoaMan(); msg('Đã đăng xuất');
   showAuth('login');
 };
 
 // ===== KHOÁ NÚT: đang chạy 1 thao tác thì khoá các nút khác (bấm nhiều nút cùng lúc dễ quá tải máy chủ / FUTA) =====
 (function () {
-  const FREE = { gpsstatus: 1, editauth: 1, con: 1, futame: 1, futalogout: 1 }; // chạy nền (hỏi tiến độ GPS, kiểm tra mã, tải link đo cồn, kiểm phiên FUTA): không khoá
+  const FREE = { routes: 1, gpsstatus: 1, editauth: 1, con: 1, futame: 1, futalogout: 1 }; // chạy nền (hỏi tiến độ GPS, kiểm tra mã, tải link đo cồn, kiểm phiên FUTA): không khoá
   const BTN = '.act, .edit-btn, .sw, .tab, [data-gps="go"]';   // đang chạy thì không đổi thẻ: kết quả về phải đúng màn của thẻ đó
   let n = 0, timer = null;
   let runBtn = null;
@@ -2888,3 +2965,16 @@ document.addEventListener('visibilitychange', function () {
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () { /* trình duyệt chặn: web vẫn chạy như cũ */ }); });
 }
+
+// ===== KHỞI ĐỘNG (01/01/2027): mở kho mật trên máy xong mới chạy, lúc này mọi biến trong file đã có =====
+function khoiDong() {
+  syncView(); setTab(tabDau()); futaMe();
+  setTimeout(loadRoutes, 0);   // sau openBt của setTab: thẻ Bảng tài chỉ tải 1 lượt
+  if (getEkey() && (getSid() || !USER_MODE)) setTimeout(function () { if (getEkey()) tryUnlock(getEkey(), true); }, 800); // mã cũ còn đúng thì tự mở lại
+  if (!getFs()) return;
+  setTimeout(function () {   // phiên còn dùng được không (đổi mật khẩu FUTA thì hết)
+    if (getFs()) api({ action: 'futame', fs: getFs() }, 30000, 0).then(function (r) { if (!r.futa) setFs(null); }).catch(function () {});
+  }, 1200);
+  setTimeout(function () { ca2Call({}, true); }, 1500);   // đọc trạng thái ca của tài khoản này để hiện dòng nhỏ dưới nút
+}
+matMo().then(khoiDong);
