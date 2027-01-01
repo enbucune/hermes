@@ -1253,8 +1253,10 @@ function renderLvc() {
   LV.rows.forEach(function (r) { c[r.level]++; });
   // 🎫 Vé = 0 (24/11/2026): số CHUYẾN đã chạy mà sản lượng vé = 0 (máy chủ gửi r.ve0), bấm để chỉ xem các lệnh đó
   const ve0 = r => (r.ve0 || []).length, nVe0 = LV.rows.reduce((s, r) => s + ve0(r), 0);
+  // ✍️ Giờ ký (29/12/2026): tiếp viên ký trước lái xe, cách nhau tối đa 5 phút, cả hai sau giờ đến chuyến cuối (máy chủ gửi r.ky)
+  const kySai = r => !!(r.ky && r.ky.sai), gioKy = (r, t) => !r.ky ? '' : !t ? 'chưa ký' : r.ky.sai ? '<b>' + esc(t) + '</b>' : esc(t);
   $('stats').innerHTML = statHtml([['Tất cả', LV.rows.length, '', 'all'], ['Lỗi', c.bad, 'e-nopc', 'bad'], ['Cảnh báo', c.warn, 'e-warn', 'warn'],
-    ['🎫 Chuyến vé = 0', nVe0, 'e-nopc', 've0'], ['Đạt', c.ok, 'e-ok', 'ok']].filter(x => x[1] || x[3] === 'all'));
+    ['✍️ Giờ ký sai', LV.rows.filter(kySai).length, 'e-nopc', 'kysai'], ['🎫 Chuyến vé = 0', nVe0, 'e-nopc', 've0'], ['Đạt', c.ok, 'e-ok', 'ok']].filter(x => x[1] || x[3] === 'all'));
 
   const q = norm($('q').value);
   const tag = { ok: '✅ ĐẠT', warn: '🟠 CẢNH BÁO', bad: '🔴 LỖI' }, cls = { ok: 'e-ok', warn: 'e-warn', bad: 'e-nopc' };
@@ -1263,23 +1265,24 @@ function renderLvc() {
   const ord = { bad: 0, warn: 1, ok: 2 };
   LV.rows.map((r, i) => [r, i]).sort((a, b) => (ord[a[0].level] - ord[b[0].level]) || (a[1] - b[1])).forEach(function (x) {
     const r = x[0];
-    if (FIL && FIL !== 'all' && (FIL === 've0' ? !ve0(r) : FIL !== r.level)) return;
+    if (FIL && FIL !== 'all' && (FIL === 've0' ? !ve0(r) : FIL === 'kysai' ? !kySai(r) : FIL !== r.level)) return;
     if (q && norm([r.xe, r.code, r.lai, r.loi.join(' '), r.cb.join(' ')].join(' ')).indexOf(q) === -1) return;
     const notes = r.loi.map(x => '<div>❌ ' + esc(x) + '</div>').concat(r.cb.map(x => '<div>⚠️ ' + esc(x) + '</div>')).join('');
     html += '<tr class="' + cls[r.level] + '"><td>' + esc(r.xe) + '</td><td>' + esc(r.code) + '</td><td class="left">' + esc(r.lai) +
-      '</td><td>' + (r.soChuyen == null ? '' : r.soChuyen) + '</td><td>' + tag[r.level] + '</td><td class="notes">' + notes + '</td></tr>';
+      '</td><td>' + (r.soChuyen == null ? '' : r.soChuyen) + '</td><td>' + esc(r.ky ? r.ky.den : '') + '</td><td>' + gioKy(r, r.ky && r.ky.tv.join(', ')) +
+      '</td><td>' + gioKy(r, r.ky && r.ky.lx) + '</td><td>' + tag[r.level] + '</td><td class="notes">' + notes + '</td></tr>';
   });
   // khung tóm tắt trên bảng: xe nào, lệnh nào, chuyến nào vé = 0 (theo biển số)
   const dsVe0 = LV.rows.filter(ve0).slice().sort((a, b) => a.xe < b.xe ? -1 : a.xe > b.xe ? 1 : (a.code < b.code ? -1 : 1));
   const tomVe0 = dsVe0.length ? '<div class="ord-warn"><div><b>🎫 ' + nVe0 + ' chuyến sản lượng vé = 0</b></div>' + dsVe0.map(r =>
     '<div>Xe <b>' + esc(r.xe) + '</b> · lệnh ' + esc(r.code) + ' · ' + r.ve0.map(x => 'chuyến ' + x.stt + ' (' + esc(x.lich) + ')').join(', ') + '</div>').join('') + '</div>' : '';
-  $('out').innerHTML = tomVe0 + '<table><thead><tr>' + ['Biển số', 'Mã lệnh', 'Lái xe', 'Số chuyến', 'Kết quả', 'Chi tiết'].map(x => '<th>' + x + '</th>').join('') +
-    '</tr></thead><tbody>' + (html || '<tr><td colspan="6">' + emptyText() + '</td></tr>') + '</tbody></table>';
+  $('out').innerHTML = tomVe0 + '<table><thead><tr>' + ['Biển số', 'Mã lệnh', 'Lái xe', 'Số chuyến', 'Đến cuối', 'Tiếp viên ký', 'Lái xe ký', 'Kết quả', 'Chi tiết'].map(x => '<th>' + x + '</th>').join('') +
+    '</tr></thead><tbody>' + (html || '<tr><td colspan="9">' + emptyText() + '</td></tr>') + '</tbody></table>';
 }
 
 // ===== LỌC NHANH (bảng xe / EBMS / lệnh): bấm ô thống kê hoặc chú thích màu = chỉ xem loại đó, bấm lại = bỏ lọc =====
 let FIL = '';
-const FIL_TEN = { warn: 'có cảnh báo', red: 'màu đỏ', yellow: 'màu vàng', green: 'màu xanh lá', purple: 'trùng giờ (tím)', ok: 'đạt / khớp', lech: 'lệch giờ', nopc: 'thiếu phân công', noebms: 'thiếu EBMS', bad: 'lỗi', canxem: 'cần xem', gps: 'đã hỏi GPS', gpssua: 'GPS bảo xem lại CityBus', gpsok: 'GPS xác nhận CityBus đúng', gpsro: 'GPS chưa rõ', ve0: 'có chuyến vé = 0' };
+const FIL_TEN = { warn: 'có cảnh báo', red: 'màu đỏ', yellow: 'màu vàng', green: 'màu xanh lá', purple: 'trùng giờ (tím)', ok: 'đạt / khớp', lech: 'lệch giờ', nopc: 'thiếu phân công', noebms: 'thiếu EBMS', bad: 'lỗi', canxem: 'cần xem', gps: 'đã hỏi GPS', gpssua: 'GPS bảo xem lại CityBus', gpsok: 'GPS xác nhận CityBus đúng', gpsro: 'GPS chưa rõ', ve0: 'có chuyến vé = 0', kysai: 'giờ ký sai' };
 function statHtml(list) { // [tên, số, class màu, khoá lọc]
   return list.map(x => '<div class="stat st-f ' + (x[2] || '') + (FIL === x[3] || (!FIL && x[3] === 'all') ? ' on' : '') + '" data-f="' + x[3] + '" role="button" tabindex="0" title="' +
     (x[3] === 'mat' ? 'Bấm để mở màn Mất chuyến (chụp GPS)' : 'Bấm để chỉ xem loại này, bấm lại để bỏ lọc') + '"><b>' + x[1] + '</b>' + x[0] + '</div>').join('');
